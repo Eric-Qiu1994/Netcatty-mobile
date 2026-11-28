@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../application/session_controller.dart';
+import '../../application/settings_controller.dart';
 import '../../application/vault_controller.dart';
 import '../../domain/models/host.dart';
 import '../widgets/empty_state.dart';
@@ -15,111 +16,124 @@ class SnippetsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final vault = ref.watch(vaultControllerProvider).data;
     final snippets = vault?.snippets ?? const <CommandSnippet>[];
-    return SafeArea(
-      child: Scaffold(
-        appBar: AppBar(
-          title: const LText('命令片段'),
-          actions: [
-            IconButton(
-              onPressed: () => _edit(context, ref),
-              icon: const Icon(Icons.add),
-            ),
-          ],
-        ),
-        body: snippets.isEmpty
-            ? EmptyState(
-                icon: Icons.code,
-                title: '还没有命令片段',
-                subtitle: '保存常用命令，一次点击即可发送到当前终端。',
-                action: FilledButton.icon(
-                  onPressed: () => _edit(context, ref),
-                  icon: const Icon(Icons.add),
-                  label: const LText('新建片段'),
-                ),
-              )
-            : ListView.separated(
-                padding: const EdgeInsets.all(12),
-                itemCount: snippets.length,
-                separatorBuilder: (_, __) => const SizedBox(height: 8),
-                itemBuilder: (_, index) {
-                  final snippet = snippets[index];
-                  return Card(
-                    child: ListTile(
-                      leading: const Icon(Icons.code),
-                      title: LText(snippet.label),
-                      subtitle: LText(
-                        snippet.command,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontFamily: 'monospace'),
-                      ),
-                      onTap: () {
-                        final active =
-                            ref.read(sessionControllerProvider).active;
-                        if (active == null) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: LText('请先建立终端会话')),
-                          );
-                        } else {
-                          ref
-                              .read(sessionControllerProvider.notifier)
-                              .send(snippet.command, enter: snippet.autoRun);
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: LText('已发送到 ${active.host.label}'),
-                            ),
-                          );
-                        }
-                      },
-                      trailing: PopupMenuButton<_SnippetAction>(
-                        key: ValueKey('snippet-actions-${snippet.id}'),
-                        tooltip: localized('片段操作'),
-                        onSelected: (action) async {
-                          switch (action) {
-                            case _SnippetAction.edit:
-                              await _edit(context, ref, snippet);
-                              break;
-                            case _SnippetAction.delete:
-                              await _delete(context, ref, snippet);
-                              break;
+    final snippetsFontSize = ref.watch(
+      settingsControllerProvider.select((s) => s.snippetsFontSize),
+    );
+    final media = MediaQuery.of(context);
+    return MediaQuery(
+      data: media.copyWith(
+        textScaler: TextScaler.linear(snippetsFontSize / 14.0),
+      ),
+      child: SafeArea(
+        child: Scaffold(
+          appBar: AppBar(
+            title: const LText('命令片段'),
+            actions: [
+              IconButton(
+                onPressed: () => _edit(context, ref),
+                icon: const Icon(Icons.add),
+              ),
+            ],
+          ),
+          body: snippets.isEmpty
+              ? EmptyState(
+                  icon: Icons.code,
+                  title: '还没有命令片段',
+                  subtitle: '保存常用命令，一次点击即可发送到当前终端。',
+                  action: FilledButton.icon(
+                    onPressed: () => _edit(context, ref),
+                    icon: const Icon(Icons.add),
+                    label: const LText('新建片段'),
+                  ),
+                )
+              : ListView.separated(
+                  padding: const EdgeInsets.all(12),
+                  itemCount: snippets.length,
+                  separatorBuilder: (_, __) => const SizedBox(height: 8),
+                  itemBuilder: (_, index) {
+                    final snippet = snippets[index];
+                    return Card(
+                      child: ListTile(
+                        leading: const Icon(Icons.code),
+                        title: LText(snippet.label),
+                        subtitle: LText(
+                          snippet.command,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: snippetsFontSize,
+                          ),
+                        ),
+                        onTap: () {
+                          final active =
+                              ref.read(sessionControllerProvider).active;
+                          if (active == null) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: LText('请先建立终端会话')),
+                            );
+                          } else {
+                            ref
+                                .read(sessionControllerProvider.notifier)
+                                .send(snippet.command, enter: snippet.autoRun);
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: LText('已发送到 ${active.host.label}'),
+                              ),
+                            );
                           }
                         },
-                        itemBuilder: (context) => [
-                          const PopupMenuItem(
-                            value: _SnippetAction.edit,
-                            child: Row(
-                              children: [
-                                Icon(Icons.edit_outlined),
-                                SizedBox(width: 12),
-                                LText('编辑'),
-                              ],
+                        trailing: PopupMenuButton<_SnippetAction>(
+                          key: ValueKey('snippet-actions-${snippet.id}'),
+                          tooltip: localized('片段操作'),
+                          onSelected: (action) async {
+                            switch (action) {
+                              case _SnippetAction.edit:
+                                await _edit(context, ref, snippet);
+                                break;
+                              case _SnippetAction.delete:
+                                await _delete(context, ref, snippet);
+                                break;
+                            }
+                          },
+                          itemBuilder: (context) => [
+                            const PopupMenuItem(
+                              value: _SnippetAction.edit,
+                              child: Row(
+                                children: [
+                                  Icon(Icons.edit_outlined),
+                                  SizedBox(width: 12),
+                                  LText('编辑'),
+                                ],
+                              ),
                             ),
-                          ),
-                          PopupMenuItem(
-                            key: ValueKey('delete-snippet-${snippet.id}'),
-                            value: _SnippetAction.delete,
-                            child: Row(
-                              children: [
-                                Icon(
-                                  Icons.delete_outline,
-                                  color: Theme.of(context).colorScheme.error,
-                                ),
-                                const SizedBox(width: 12),
-                                LText(
-                                  '删除',
-                                  style: TextStyle(
+                            PopupMenuItem(
+                              key: ValueKey('delete-snippet-${snippet.id}'),
+                              value: _SnippetAction.delete,
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.delete_outline,
                                     color: Theme.of(context).colorScheme.error,
                                   ),
-                                ),
-                              ],
+                                  const SizedBox(width: 12),
+                                  LText(
+                                    '删除',
+                                    style: TextStyle(
+                                      color:
+                                          Theme.of(context).colorScheme.error,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
-                  );
-                },
-              ),
+                    );
+                  },
+                ),
+        ),
       ),
     );
   }

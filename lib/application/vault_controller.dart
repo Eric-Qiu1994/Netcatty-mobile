@@ -94,7 +94,10 @@ class VaultController extends StateNotifier<VaultState> {
           (value) => value?.id == id,
           orElse: () => null,
         );
-    final hosts = vault.hosts.where((value) => value.id != id).toList();
+    final hosts = vault.hosts
+        .where((value) => value.id != id)
+        .map((host) => _removeJumpHostReference(host, id))
+        .toList(growable: false);
     await replace(
       vault.copyWith(
         hosts: hosts,
@@ -106,6 +109,23 @@ class VaultController extends StateNotifier<VaultState> {
         ),
       ),
     );
+  }
+
+  HostProfile _removeJumpHostReference(HostProfile host, String deletedId) {
+    final chain = host.data['hostChain'];
+    if (chain is! Map) return host;
+    final rawIds = chain['hostIds'];
+    if (rawIds is! List) return host;
+    final filtered = rawIds
+        .map((value) => value.toString())
+        .where((value) => value.isNotEmpty && value != deletedId)
+        .toList(growable: false);
+    if (filtered.length == rawIds.length) return host;
+    final nextData = Map<String, dynamic>.from(host.data);
+    final nextChain = Map<String, dynamic>.from(chain);
+    nextChain['hostIds'] = filtered;
+    nextData['hostChain'] = nextChain;
+    return HostProfile(nextData);
   }
 
   String? _normalizedGroup(HostProfile host) {

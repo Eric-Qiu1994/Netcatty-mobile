@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
@@ -133,12 +134,15 @@ class SessionController extends StateNotifier<SessionState> {
     );
     try {
       final vault = await vaultController.ready();
-      final connectionHost = host.data['_ephemeralTerminal'] == true
-          ? host
-          : vault.hosts.firstWhere(
-              (value) => value.id == host.id,
-              orElse: () => host,
-            );
+      final connectionHost = resolveHostWithGroupDefaults(
+        host.data['_ephemeralTerminal'] == true
+            ? host
+            : vault.hosts.firstWhere(
+                (value) => value.id == host.id,
+                orElse: () => host,
+              ),
+        vault.extras,
+      );
       final session = await service.connect(
         sessionId: sessionId,
         host: connectionHost,
@@ -273,9 +277,10 @@ class SessionController extends StateNotifier<SessionState> {
       session.monitor ??= SessionMonitor(session);
       session.monitor!.start();
     }
-    unawaited(session.done.then((_) {
-      _markDisconnected(session);
-    }));
+    unawaited(session.done.then(
+      (_) => _markDisconnected(session),
+      onError: (Object _, StackTrace __) => _markDisconnected(session),
+    ));
   }
 
   void setBackgrounded(bool backgrounded) {
@@ -486,6 +491,54 @@ class SessionController extends StateNotifier<SessionState> {
       throw StateError('目标终端连接已断开');
     }
     session.terminal.textInput(enter ? '$text\r' : text);
+  }
+
+  Future<String> executeAndRead(
+    String sessionId,
+    String command, {
+    Duration timeout = const Duration(seconds: 30),
+  }) async {
+    final session =
+        state.sessions.where((value) => value.id == sessionId).firstOrNull;
+    if (session == null) {
+      throw StateError('目标终端会话已关闭');
+    }
+    if (!session.connected) {
+      throw StateError('目标终端连接已断开');
+    }
+    final client = session.sshClient;
+    if (client == null) {
+      session.terminal.textInput('$command\r');
+      return '命令已发送到非 SSH 终端，无法直接读取返回值。';
+    }
+    session.terminal.write('\r\n\$ $command\r\n');
+    final process = await client.execute(command);
+    try {
+      final outputs = await Future.wait<String>([
+        utf8.decoder.bind(process.stdout).join(),
+        utf8.decoder.bind(process.stderr).join(),
+      ]).timeout(timeout);
+      await process.done.timeout(const Duration(seconds: 2));
+      final stdoutText = outputs[0];
+      final stderrText = outputs[1];
+      final combined = [
+        if (stdoutText.isNotEmpty) stdoutText,
+        if (stderrText.isNotEmpty) stderrText,
+      ].join(stdoutText.endsWith('\n') || stdoutText.isEmpty ? '' : '\n');
+      if (combined.isNotEmpty) {
+        session.terminal.write(combined.replaceAll('\n', '\r\n'));
+        if (!combined.endsWith('\n')) session.terminal.write('\r\n');
+      }
+      final code = process.exitCode ?? 0;
+      const maxChars = 12000;
+      final trimmed = combined.length > maxChars
+          ? '${combined.substring(0, maxChars)}\n...[output truncated]'
+          : combined;
+      return 'exitCode=$code\n${trimmed.trimRight()}';
+    } on TimeoutException {
+      process.close();
+      throw TimeoutException('命令执行超时（>${timeout.inSeconds}s）');
+    }
   }
 
   @override

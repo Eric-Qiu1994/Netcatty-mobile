@@ -19,6 +19,7 @@ class AiChatSheet extends StatefulWidget {
     required this.initialMessages,
     required this.onMessagesChanged,
     required this.onCommand,
+    this.onExecuteAndRead,
     required this.terminalContext,
     required this.onModelChanged,
     required this.onReasoningEffortChanged,
@@ -40,6 +41,7 @@ class AiChatSheet extends StatefulWidget {
   final List<AiChatMessage> initialMessages;
   final ValueChanged<List<AiChatMessage>> onMessagesChanged;
   final Future<void> Function(String command, bool execute) onCommand;
+  final Future<String?> Function(String command)? onExecuteAndRead;
   final String Function() terminalContext;
   final Future<void> Function(String model) onModelChanged;
   final Future<void> Function(String effort) onReasoningEffortChanged;
@@ -407,6 +409,24 @@ class _AiChatSheetState extends State<AiChatSheet> {
       if (!confirmed || !mounted) return;
     }
     try {
+      if (execute && widget.onExecuteAndRead != null) {
+        final output = await widget.onExecuteAndRead!(command);
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              '${localized('命令已发送到')} ${widget.host.label}',
+            ),
+          ),
+        );
+        if (output != null && output.trim().isNotEmpty) {
+          await _send(
+            '命令 `$command` 已在服务器上执行，返回结果如下，请读取并继续分析：\n```\n${_filter(output)}\n```',
+            false,
+          );
+        }
+        return;
+      }
       await widget.onCommand(command, execute);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -552,15 +572,13 @@ class _AiChatSheetState extends State<AiChatSheet> {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    return AnimatedPadding(
+    return Padding(
       key: const ValueKey('ai-chat-keyboard-padding'),
       padding: EdgeInsets.only(
         bottom: widget.handleKeyboardInsets
             ? MediaQuery.viewInsetsOf(context).bottom
             : 0,
       ),
-      duration: const Duration(milliseconds: 180),
-      curve: Curves.easeOut,
       child: Material(
         color: colors.surface,
         child: SafeArea(

@@ -243,3 +243,38 @@ class TmuxSessionDetails {
   final List<TmuxWindowInfo> windows;
   final List<TmuxClientInfo> clients;
 }
+
+class RemoteListeningPort {
+  const RemoteListeningPort({
+    required this.protocol,
+    required this.address,
+    required this.port,
+    this.processName = '',
+    this.pid,
+  });
+
+  final String protocol;
+  final String address;
+  final int port;
+  final String processName;
+  final int? pid;
+
+  bool get isTcp => protocol.toLowerCase().startsWith('tcp');
+
+  String get forwardTargetHost {
+    final cleaned = address.split('%').first.trim();
+    if (cleaned.isEmpty ||
+        cleaned == '*' ||
+        cleaned == '0.0.0.0' ||
+        cleaned == '::' ||
+        cleaned == '[::]') {
+      return '127.0.0.1';
+    }
+    if (cleaned.startsWith('[') &&
+        cleaned.endsWith(']') &&
+        cleaned.length > 2) {
+      return cleaned.substring(1, cleaned.length - 1);
+    }
+    return cleaned;
+  }
+}

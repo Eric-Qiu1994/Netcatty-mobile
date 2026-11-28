@@ -83,6 +83,58 @@ VaultData mergeVaults({
     );
   }
 
+  // A host can win locally while the independent group merge deletes its
+  // path (e.g. a null baseline plus remote move tombstones, #4344). Retain
+  // occupied groups and ancestors, along with their removed defaults, so
+  // those hosts keep their configuration and the groups remain editable.
+  final mergedHosts =
+      (output['hosts'] as List? ?? const []).whereType<Map>().toList();
+  final mergedGroups = List<String>.from(
+    (output['customGroups'] as List? ?? const []).whereType<String>(),
+  );
+  final candidateGroups = <String>{
+    ..._stringArray(localJson, 'customGroups', const []),
+    ..._stringArray(remoteJson, 'customGroups', const []),
+  };
+  final restoredGroupPaths = candidateGroups
+      .where(
+        (path) =>
+            !mergedGroups.contains(path) &&
+            mergedHosts.any(
+              (host) =>
+                  host['group'] == path ||
+                  (host['group'] is String &&
+                      (host['group'] as String).startsWith('$path/')),
+            ),
+      )
+      .toSet();
+  if (restoredGroupPaths.isNotEmpty) {
+    mergedGroups.addAll(restoredGroupPaths);
+    output['customGroups'] = mergedGroups;
+    final mergedGroupConfigs = List<Map<String, dynamic>>.from(
+      (output['groupConfigs'] as List? ?? const [])
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e)),
+    );
+    final configPaths = mergedGroupConfigs
+        .map((config) => config['path'])
+        .whereType<String>()
+        .toSet();
+    for (final config in [
+      ..._entityArray(localJson, 'groupConfigs', const []),
+      ..._entityArray(remoteJson, 'groupConfigs', const []),
+    ]) {
+      final path = config['path'];
+      if (path is String &&
+          restoredGroupPaths.contains(path) &&
+          !configPaths.contains(path)) {
+        mergedGroupConfigs.add(config);
+        configPaths.add(path);
+      }
+    }
+    output['groupConfigs'] = mergedGroupConfigs;
+  }
+
   final settings = _mergeSettings(
     _mapOrNull(baseJson['settings']),
     _mapOrNull(localJson['settings']),

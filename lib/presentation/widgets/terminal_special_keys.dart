@@ -25,6 +25,7 @@ class TerminalSpecialKeys extends ConsumerStatefulWidget {
     required this.onFullscreen,
     required this.split,
     required this.onSplit,
+    this.confirmMultiLinePaste = true,
     this.transparentBackground = false,
   });
 
@@ -41,6 +42,7 @@ class TerminalSpecialKeys extends ConsumerStatefulWidget {
   final VoidCallback onFullscreen;
   final bool split;
   final VoidCallback? onSplit;
+  final bool confirmMultiLinePaste;
   final bool transparentBackground;
 
   @override
@@ -313,7 +315,59 @@ class _TerminalSpecialKeysState extends ConsumerState<TerminalSpecialKeys> {
       widget.inputController.clearModifiers();
       final data = await Clipboard.getData(Clipboard.kTextPlain);
       final text = data?.text;
-      if (text?.isNotEmpty == true) widget.onSend(text!);
+      if (text == null || text.isEmpty) return;
+      if (widget.confirmMultiLinePaste &&
+          (text.contains('\n') || text.contains('\r'))) {
+        if (!mounted) return;
+        final lines = text.split(RegExp(r'\r\n|\r|\n'));
+        final confirmed = await showDialog<bool>(
+              context: context,
+              builder: (context) => AlertDialog(
+                icon: const Icon(Icons.content_paste_outlined),
+                title: const LText('确认粘贴多行文本？'),
+                content: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    LText('剪贴板包含 ${lines.length} 行内容，粘贴后可能立即执行多条命令：'),
+                    const SizedBox(height: 10),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: Theme.of(context)
+                            .colorScheme
+                            .surfaceContainerHighest,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        lines.take(4).join('\n'),
+                        maxLines: 4,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(context, false),
+                    child: const LText('取消'),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(context, true),
+                    child: const LText('确认粘贴'),
+                  ),
+                ],
+              ),
+            ) ??
+            false;
+        if (!confirmed || !mounted) return;
+      }
+      widget.onSend(text);
       return;
     }
     final value = decodeTerminalKeyEscapes(key.value ?? '');

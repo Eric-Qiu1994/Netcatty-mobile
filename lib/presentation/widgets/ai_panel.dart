@@ -49,10 +49,7 @@ class _ResizableAiPanelState extends State<ResizableAiPanel> {
                   alignment: Alignment.bottomCenter,
                   child: SizedBox(
                     key: const ValueKey('ai-resizable-panel'),
-                    height: constraints.maxHeight *
-                        (MediaQuery.viewInsetsOf(context).bottom > 0
-                            ? 1
-                            : _extent),
+                    height: constraints.maxHeight * _extent,
                     child: ClipRRect(
                       borderRadius: BorderRadius.vertical(
                           top: Radius.circular(_extent >= 1 ? 0 : 24)),

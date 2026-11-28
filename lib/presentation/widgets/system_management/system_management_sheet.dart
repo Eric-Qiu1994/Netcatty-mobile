@@ -6,6 +6,7 @@ import '../../../infrastructure/ssh/ssh_service.dart';
 import '../../../infrastructure/ssh/system_management_service.dart';
 import 'caddy_manager_panel.dart';
 import 'docker_manager_panel.dart';
+import 'ports_manager_panel.dart';
 import 'process_manager_panel.dart';
 import 'service_manager_panel.dart';
 import 'tmux_manager_panel.dart';
@@ -36,7 +37,7 @@ class _SystemManagementSheetState extends State<SystemManagementSheet>
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: 5, vsync: this);
+    _tabs = TabController(length: 6, vsync: this);
   }
 
   @override
@@ -104,6 +105,7 @@ class _SystemManagementSheetState extends State<SystemManagementSheet>
                   icon: Icon(Icons.miscellaneous_services_outlined),
                   text: '服务',
                 ),
+                Tab(icon: Icon(Icons.lan_outlined), text: '端口'),
                 Tab(icon: Icon(Icons.language_outlined), text: 'Caddy'),
                 Tab(icon: Icon(Icons.terminal_outlined), text: 'tmux'),
               ],
@@ -124,6 +126,10 @@ class _SystemManagementSheetState extends State<SystemManagementSheet>
                     onOpenConfig: _openSftp,
                   ),
                   ServiceManagerPanel(
+                    session: widget.session,
+                    service: _service,
+                  ),
+                  PortsManagerPanel(
                     session: widget.session,
                     service: _service,
                   ),

@@ -24,6 +24,7 @@ class _HostEditorState extends ConsumerState<HostEditor> {
   late final TextEditingController username;
   late final TextEditingController port;
   late final TextEditingController password;
+  late final TextEditingController rdpDomain;
   late final TextEditingController group;
   late final TextEditingController tags;
   late final TextEditingController startupCommand;
@@ -54,6 +55,10 @@ class _HostEditorState extends ConsumerState<HostEditor> {
     username = TextEditingController(text: host?.username);
     port = TextEditingController(text: (host?.port ?? 22).toString());
     password = TextEditingController(text: host?.password);
+    final rdpCfg = host?.data['rdpConfig'];
+    rdpDomain = TextEditingController(
+      text: rdpCfg is Map ? rdpCfg['domain']?.toString() : null,
+    );
     group = TextEditingController(text: host?.group);
     tags = TextEditingController(text: host?.tags.join(', '));
     startupCommand = TextEditingController(text: host?.startupCommand);
@@ -96,6 +101,7 @@ class _HostEditorState extends ConsumerState<HostEditor> {
       username,
       port,
       password,
+      rdpDomain,
       group,
       tags,
       startupCommand,
@@ -148,31 +154,35 @@ class _HostEditorState extends ConsumerState<HostEditor> {
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
           children: [
-            SegmentedButton<HostProtocol>(
-              segments: const [
-                ButtonSegment(
-                  value: HostProtocol.ssh,
-                  label: LText('SSH'),
-                  icon: Icon(Icons.lock_outline),
-                ),
-                ButtonSegment(
-                  value: HostProtocol.telnet,
-                  label: LText('Telnet'),
-                  icon: Icon(Icons.cable),
-                ),
-                ButtonSegment(
-                  value: HostProtocol.mosh,
-                  label: LText('Mosh'),
-                  icon: Icon(Icons.wifi_tethering),
-                ),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final item in const [
+                  (HostProtocol.ssh, 'SSH', Icons.lock_outline),
+                  (HostProtocol.telnet, 'Telnet', Icons.cable),
+                  (HostProtocol.mosh, 'Mosh', Icons.wifi_tethering),
+                  (HostProtocol.rdp, 'RDP', Icons.desktop_windows_outlined),
+                  (HostProtocol.vnc, 'VNC', Icons.connected_tv_outlined),
+                ])
+                  ChoiceChip(
+                    selected: protocol == item.$1,
+                    avatar: Icon(item.$3, size: 18),
+                    label: LText(item.$2),
+                    onSelected: (_) => setState(() {
+                      protocol = item.$1;
+                      if (const {'22', '23', '3389', '5900'}
+                          .contains(port.text.trim())) {
+                        port.text = switch (protocol) {
+                          HostProtocol.telnet => '23',
+                          HostProtocol.rdp => '3389',
+                          HostProtocol.vnc => '5900',
+                          _ => '22',
+                        };
+                      }
+                    }),
+                  ),
               ],
-              selected: {protocol},
-              onSelectionChanged: (value) => setState(() {
-                protocol = value.first;
-                if (port.text == '22' || port.text == '23') {
-                  port.text = protocol == HostProtocol.telnet ? '23' : '22';
-                }
-              }),
             ),
             _section('基本信息'),
             TextFormField(
@@ -194,8 +204,11 @@ class _HostEditorState extends ConsumerState<HostEditor> {
                   flex: 2,
                   child: TextFormField(
                     controller: username,
-                    decoration: LInputDecoration(labelText: '用户名'),
-                    validator: _required,
+                    decoration: LInputDecoration(
+                      labelText:
+                          protocol == HostProtocol.vnc ? '用户名（可选）' : '用户名',
+                    ),
+                    validator: protocol == HostProtocol.vnc ? null : _required,
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -209,6 +222,13 @@ class _HostEditorState extends ConsumerState<HostEditor> {
                 ),
               ],
             ),
+            if (protocol == HostProtocol.rdp) ...[
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: rdpDomain,
+                decoration: LInputDecoration(labelText: 'Windows 域（可选）'),
+              ),
+            ],
             const SizedBox(height: 12),
             TextFormField(
               controller: group,
@@ -227,7 +247,24 @@ class _HostEditorState extends ConsumerState<HostEditor> {
               value: pinned,
               onChanged: (value) => setState(() => pinned = value),
             ),
-            if (protocol != HostProtocol.telnet) ...[
+            if (protocol == HostProtocol.rdp ||
+                protocol == HostProtocol.vnc) ...[
+              _section('身份认证'),
+              TextFormField(
+                controller: password,
+                obscureText: obscurePassword,
+                decoration: LInputDecoration(
+                  labelText: '密码（可选）',
+                  suffixIcon: IconButton(
+                    onPressed: () =>
+                        setState(() => obscurePassword = !obscurePassword),
+                    icon: Icon(
+                      obscurePassword ? Icons.visibility : Icons.visibility_off,
+                    ),
+                  ),
+                ),
+              ),
+            ] else if (protocol != HostProtocol.telnet) ...[
               _section('身份认证'),
               DropdownButtonFormField<HostAuthMethod>(
                 initialValue: authMethod,
@@ -548,7 +585,11 @@ class _HostEditorState extends ConsumerState<HostEditor> {
 
   void _save() {
     if (!(_form.currentState?.validate() ?? false)) return;
-    if (authMethod == HostAuthMethod.key && identityFileId == null) {
+    final isSshLike =
+        protocol == HostProtocol.ssh || protocol == HostProtocol.mosh;
+    if (isSshLike &&
+        authMethod == HostAuthMethod.key &&
+        identityFileId == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: LText('请选择用于认证的 SSH 私钥')),
       );
@@ -581,6 +622,22 @@ class _HostEditorState extends ConsumerState<HostEditor> {
           int.tryParse(connectTimeout.text) ?? 15
       ..['sshAuthReadyTimeoutSeconds'] = int.tryParse(authTimeout.text) ?? 30;
     _setOrRemove(data, 'password', password.text.trim());
+    if (protocol == HostProtocol.rdp) {
+      final existingRdp = data['rdpConfig'] is Map
+          ? Map<String, dynamic>.from(data['rdpConfig'] as Map)
+          : <String, dynamic>{};
+      existingRdp['enabled'] = true;
+      existingRdp['port'] = int.parse(port.text);
+      _setOrRemove(existingRdp, 'domain', rdpDomain.text.trim());
+      data['rdpConfig'] = existingRdp;
+    } else if (protocol == HostProtocol.vnc) {
+      final existingVnc = data['vncConfig'] is Map
+          ? Map<String, dynamic>.from(data['vncConfig'] as Map)
+          : <String, dynamic>{};
+      existingVnc['enabled'] = true;
+      existingVnc['port'] = int.parse(port.text);
+      data['vncConfig'] = existingVnc;
+    }
     _setOrRemove(data, 'group', group.text.trim());
     _setOrRemove(data, 'identityFileId', identityFileId);
     _setOrRemove(data, 'startupCommand', startupCommand.text.trim());

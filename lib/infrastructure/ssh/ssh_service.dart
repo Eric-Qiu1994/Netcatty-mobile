@@ -146,6 +146,26 @@ class SshService {
     _pendingConnections[sessionId]?.cancel();
   }
 
+  /// Measures TCP (and proxy handshake, if configured) reachability latency.
+  Future<Duration> testConnection(
+    HostProfile host,
+    List<ProxyProfile> proxyProfiles,
+  ) async {
+    final watch = Stopwatch()..start();
+    final transport = await _openTransport(
+      host,
+      proxyProfiles,
+      timeout: _connectTimeout(host),
+    );
+    watch.stop();
+    try {
+      await transport.close();
+    } on Object {
+      transport.destroy();
+    }
+    return watch.elapsed;
+  }
+
   Future<ActiveTerminalSession> connect({
     required String sessionId,
     required HostProfile host,
@@ -367,10 +387,18 @@ class SshService {
   }) async {
     final proxy = _effectiveProxy(host, profiles);
     if (proxy == null || proxy.host.isEmpty || proxy.port <= 0) {
-      return SSHSocket.connect(host.hostname, host.port, timeout: timeout);
+      final socket = await connectTcpSocket(
+        host.hostname,
+        host.port,
+        timeout: timeout,
+      );
+      return _TcpSshSocket(socket);
     }
-    final socket =
-        await Socket.connect(proxy.host, proxy.port, timeout: timeout);
+    final socket = await connectTcpSocket(
+      proxy.host,
+      proxy.port,
+      timeout: timeout,
+    );
     final cursor = _SocketCursor(socket);
     try {
       switch (proxy.type) {
@@ -392,7 +420,11 @@ class SshService {
     ProxyConfig proxy,
     HostProfile target,
   ) async {
-    final authority = '${target.hostname}:${target.port}';
+    final host = normalizeConnectHost(target.hostname);
+    final parsed = InternetAddress.tryParse(host);
+    final formattedHost =
+        parsed?.type == InternetAddressType.IPv6 ? '[$host]' : host;
+    final authority = '$formattedHost:${target.port}';
     final auth = proxy.username?.isNotEmpty == true
         ? 'Proxy-Authorization: Basic ${base64Encode(utf8.encode('${proxy.username}:${proxy.password ?? ''}'))}\r\n'
         : '';
@@ -437,7 +469,7 @@ class SshService {
     } else if (greeting[1] != 0) {
       throw const SocketException('SOCKS5 代理认证方式不受支持');
     }
-    final domain = utf8.encode(target.hostname);
+    final domain = utf8.encode(normalizeConnectHost(target.hostname));
     if (domain.length > 255) throw const SocketException('目标主机名过长');
     socket.add([
       5,
@@ -472,7 +504,7 @@ class SshService {
     _PendingConnection pending,
   ) async {
     final socket = await pending.waitFor(
-      Socket.connect(
+      connectTcpSocket(
         host.hostname,
         host.port,
         timeout: const Duration(seconds: 15),
@@ -656,4 +688,200 @@ class _ProxySshSocket implements SSHSocket {
 
   @override
   Future<void> flush() => _socket.flush();
+}
+
+class _TcpSshSocket implements SSHSocket {
+  _TcpSshSocket(this._socket);
+
+  final Socket _socket;
+
+  @override
+  Stream<Uint8List> get stream => _socket;
+
+  @override
+  StreamSink<List<int>> get sink => _socket;
+
+  @override
+  Future<void> get done => _socket.done;
+
+  @override
+  Future<void> close() async => _socket.close();
+
+  @override
+  void destroy() => _socket.destroy();
+
+  @override
+  Future<void> flush() => _socket.flush();
+}
+
+HostProfile resolveHostWithGroupDefaults(
+  HostProfile host,
+  Map<String, dynamic>? extras,
+) {
+  final groupPath = host.group?.trim();
+  if (groupPath == null || groupPath.isEmpty) return host;
+  final rawConfigs = extras?['groupConfigs'];
+  if (rawConfigs is! List || rawConfigs.isEmpty) return host;
+
+  final byPath = <String, Map<String, dynamic>>{
+    for (final entry in rawConfigs.whereType<Map>())
+      if (entry['path'] is String && (entry['path'] as String).isNotEmpty)
+        entry['path'] as String: Map<String, dynamic>.from(entry),
+  };
+  if (byPath.isEmpty) return host;
+
+  final segments = groupPath.split('/');
+  final chain = <Map<String, dynamic>>[];
+  for (var len = segments.length; len >= 1; len--) {
+    final candidate = segments.sublist(0, len).join('/');
+    final cfg = byPath[candidate];
+    if (cfg != null) chain.add(cfg);
+  }
+  if (chain.isEmpty) return host;
+
+  final merged = Map<String, dynamic>.from(host.data);
+  for (final cfg in chain) {
+    if ((merged['username']?.toString().trim().isEmpty ?? true) &&
+        cfg['username'] is String &&
+        (cfg['username'] as String).trim().isNotEmpty) {
+      merged['username'] = cfg['username'];
+    }
+    if (merged['port'] == null && cfg['port'] is num) {
+      merged['port'] = (cfg['port'] as num).toInt();
+    }
+    if ((merged['identityFileId']?.toString().isEmpty ?? true) &&
+        cfg['identityFileId'] is String &&
+        (cfg['identityFileId'] as String).isNotEmpty) {
+      merged['identityFileId'] = cfg['identityFileId'];
+    }
+    final hasProxy =
+        (merged['proxyProfileId']?.toString().isNotEmpty ?? false) ||
+            merged['proxyConfig'] is Map;
+    if (!hasProxy && merged['proxyDisabled'] != true) {
+      if (cfg['proxyProfileId'] is String &&
+          (cfg['proxyProfileId'] as String).isNotEmpty) {
+        merged['proxyProfileId'] = cfg['proxyProfileId'];
+      } else if (cfg['proxyConfig'] is Map) {
+        merged['proxyConfig'] = Map<String, dynamic>.from(
+          cfg['proxyConfig'] as Map,
+        );
+      }
+    }
+  }
+  return HostProfile(merged);
+}
+
+@visibleForTesting
+String normalizeConnectHost(String rawHost) {
+  final trimmed = rawHost.trim();
+  if (trimmed.startsWith('[') && trimmed.endsWith(']') && trimmed.length > 2) {
+    return trimmed.substring(1, trimmed.length - 1);
+  }
+  return trimmed;
+}
+
+Future<bool> _defaultHasIpv6Connectivity() async {
+  try {
+    final interfaces = await NetworkInterface.list(
+      type: InternetAddressType.IPv6,
+      includeLoopback: false,
+      includeLinkLocal: false,
+    );
+    return interfaces.any((iface) => iface.addresses.isNotEmpty);
+  } on Object {
+    // If interface enumeration is restricted, fall back to letting connect run.
+    return true;
+  }
+}
+
+/// Connects a TCP socket while guarding against IPv6-on-pure-IPv4 crashes on
+/// 64-bit Android devices: literal or DNS-resolved IPv6 targets are skipped
+/// unless the device has non-loopback IPv6 connectivity.
+Future<Socket> connectTcpSocket(
+  String rawHost,
+  int port, {
+  required Duration timeout,
+  Future<List<InternetAddress>> Function(String host,
+          {InternetAddressType type})?
+      lookup,
+  Future<bool> Function()? hasIpv6Connectivity,
+  Future<Socket> Function(dynamic host, int port, {Duration? timeout})?
+      socketConnect,
+}) async {
+  final host = normalizeConnectHost(rawHost);
+  final checkIpv6 = hasIpv6Connectivity ?? _defaultHasIpv6Connectivity;
+  final resolve = lookup ??
+      (String h, {InternetAddressType type = InternetAddressType.any}) =>
+          InternetAddress.lookup(h, type: type);
+  final connect = socketConnect ?? Socket.connect;
+
+  final parsed = InternetAddress.tryParse(host);
+  if (parsed != null) {
+    if (parsed.type == InternetAddressType.IPv6 &&
+        !parsed.isLoopback &&
+        !(await checkIpv6())) {
+      throw SocketException(
+        '当前网络为纯 IPv4 环境，无法连接 IPv6 主机',
+        address: parsed,
+        port: port,
+      );
+    }
+    return connect(parsed, port, timeout: timeout);
+  }
+
+  final ipv6Available = await checkIpv6();
+  final candidates = <InternetAddress>[];
+  Object? lastError;
+
+  try {
+    candidates.addAll(
+      await resolve(host, type: InternetAddressType.IPv4).timeout(timeout),
+    );
+  } on Object catch (error) {
+    lastError = error;
+  }
+
+  if (ipv6Available) {
+    try {
+      candidates.addAll(
+        await resolve(host, type: InternetAddressType.IPv6).timeout(timeout),
+      );
+    } on Object catch (error) {
+      lastError ??= error;
+    }
+  }
+
+  if (candidates.isEmpty) {
+    if (!ipv6Available) {
+      try {
+        final ipv6Only = await resolve(host, type: InternetAddressType.IPv6)
+            .timeout(timeout);
+        if (ipv6Only.isNotEmpty) {
+          throw SocketException(
+            '当前网络为纯 IPv4 环境，目标域名无可用 IPv4 地址',
+            port: port,
+          );
+        }
+      } on SocketException {
+        rethrow;
+      } on Object {
+        // Fall through to rethrow the original lookup error.
+      }
+    }
+    if (lastError != null) {
+      Error.throwWithStackTrace(lastError, StackTrace.current);
+    }
+    throw SocketException('Failed host lookup: \'$host\'', port: port);
+  }
+
+  for (var index = 0; index < candidates.length; index++) {
+    try {
+      return await connect(candidates[index], port, timeout: timeout);
+    } on Object catch (error) {
+      lastError = error;
+      if (index == candidates.length - 1) rethrow;
+    }
+  }
+
+  Error.throwWithStackTrace(lastError!, StackTrace.current);
 }

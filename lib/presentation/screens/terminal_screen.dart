@@ -218,6 +218,15 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
                                   },
                                 ),
                         ),
+                        if (visibleSession != null && !visibleSession.connected)
+                          IconButton(
+                            key: const ValueKey('terminal-reconnect'),
+                            tooltip: localized('重新连接'),
+                            onPressed: () => ref
+                                .read(sessionControllerProvider.notifier)
+                                .reconnectDisconnected(),
+                            icon: const Icon(Icons.refresh),
+                          ),
                         if (visibleSession != null)
                           IconButton(
                             key: const ValueKey(
@@ -367,6 +376,7 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
                     onSplit: state.sessions.length > 1
                         ? () => setState(() => _split = !_split)
                         : null,
+                    confirmMultiLinePaste: settings.confirmBeforeMultiLinePaste,
                     transparentBackground: customBackground,
                   ),
               ],
@@ -572,6 +582,9 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
                     enter: execute,
                   );
             },
+            onExecuteAndRead: (command) => ref
+                .read(sessionControllerProvider.notifier)
+                .executeAndRead(session.id, command),
           ),
         ),
       );

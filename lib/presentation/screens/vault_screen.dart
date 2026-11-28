@@ -1,6 +1,12 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:netcatty_mobile/presentation/localization/localized_widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../application/session_controller.dart';
 import '../../application/settings_controller.dart';
@@ -10,6 +16,7 @@ import '../../application/home_navigation.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/host_editor.dart';
 import '../widgets/host_system_icon.dart';
+import 'vnc_viewer_screen.dart';
 
 class VaultScreen extends ConsumerStatefulWidget {
   const VaultScreen({super.key});
@@ -82,6 +89,13 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
                       ),
                     ),
                     PopupMenuItem(
+                      value: 'compactGrid',
+                      child: ListTile(
+                        leading: Icon(Icons.apps_outlined),
+                        title: LText('网格小图'),
+                      ),
+                    ),
+                    PopupMenuItem(
                       value: 'list',
                       child: ListTile(
                         leading: Icon(Icons.view_list_outlined),
@@ -97,6 +111,7 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
                     ),
                   ],
                   icon: Icon(switch (viewMode) {
+                    'compactGrid' => Icons.apps_outlined,
                     'list' => Icons.view_list_outlined,
                     'tree' => Icons.account_tree_outlined,
                     _ => Icons.grid_view_outlined,
@@ -185,16 +200,35 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
                                 onEdit: () => _editHost(hosts[index]),
                               ),
                             ),
+                          'compactGrid' => GridView.builder(
+                              padding: const EdgeInsets.all(10),
+                              gridDelegate:
+                                  const SliverGridDelegateWithMaxCrossAxisExtent(
+                                maxCrossAxisExtent: 145,
+                                mainAxisExtent: 108,
+                                crossAxisSpacing: 8,
+                                mainAxisSpacing: 8,
+                              ),
+                              itemCount: hosts.length,
+                              itemBuilder: (_, index) => _CompactHostCard(
+                                host: hosts[index],
+                                onConnect: () => _showHostDetails(hosts[index]),
+                                onEdit: () => _editHost(hosts[index]),
+                              ),
+                            ),
                           'tree' => _HostTree(
                               hosts: hosts,
                               onConnect: _showHostDetails,
                               onEdit: _editHost,
                             ),
                           _ => ListView.separated(
-                              padding: const EdgeInsets.all(12),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
                               itemCount: hosts.length,
                               separatorBuilder: (_, __) =>
-                                  const SizedBox(height: 8),
+                                  const SizedBox(height: 4),
                               itemBuilder: (_, index) => _HostTile(
                                 host: hosts[index],
                                 onConnect: () => _showHostDetails(hosts[index]),
@@ -210,6 +244,16 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
   }
 
   Future<void> _connect(HostProfile host) async {
+    if (host.protocol == HostProtocol.vnc) {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => VncViewerScreen(host: host)),
+      );
+      return;
+    }
+    if (host.protocol == HostProtocol.rdp) {
+      await _connectRdp(host);
+      return;
+    }
     ref.read(homeTabProvider.notifier).state = 1;
     try {
       await ref.read(sessionControllerProvider.notifier).connect(
@@ -229,6 +273,104 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
         ).showSnackBar(SnackBar(content: LText('连接失败：$error')));
       }
     }
+  }
+
+  Future<void> _connectRdp(HostProfile host) async {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.showSnackBar(
+      SnackBar(
+          content: LText('正在检测 RDP 端口连通性 (${host.hostname}:${host.port})…')),
+    );
+    try {
+      final vault = await ref.read(vaultControllerProvider.notifier).ready();
+      await ref.read(sshServiceProvider).testConnection(
+            host,
+            vault.proxyProfiles,
+          );
+    } on Object catch (error) {
+      if (!mounted) return;
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(
+        SnackBar(content: LText('RDP 端口不可达：$error')),
+      );
+      return;
+    }
+    if (!mounted) return;
+    messenger.hideCurrentSnackBar();
+
+    final address = '${host.hostname}:${host.port}';
+    final userPart = host.username.isNotEmpty
+        ? '&username=s:${Uri.encodeComponent(host.username)}'
+        : '';
+    for (final scheme in const ['rdp', 'ms-rd']) {
+      final uri = Uri.parse(
+        '$scheme://full%20address=s:${Uri.encodeComponent(address)}$userPart',
+      );
+      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+        return;
+      }
+    }
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        icon: const Icon(Icons.desktop_windows_outlined),
+        title: LText('RDP 连接 · ${host.label}'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const LText(
+              '目标端口连通正常，但未检测到支持 rdp:// 的外部客户端。可导出 .rdp 文件并用 Windows App / FreeRDP 打开，或复制信息手动连接：',
+            ),
+            const SizedBox(height: 12),
+            LSelectableText('地址：$address'),
+            if (host.username.isNotEmpty)
+              LSelectableText('用户名：${host.username}'),
+            if (host.password?.isNotEmpty == true)
+              LSelectableText('密码：${host.password}'),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: address));
+              Navigator.pop(context);
+              messenger.showSnackBar(
+                const SnackBar(content: LText('已复制 RDP 地址')),
+              );
+            },
+            child: const LText('复制地址'),
+          ),
+          FilledButton.icon(
+            onPressed: () async {
+              Navigator.pop(context);
+              await _shareRdpFile(host);
+            },
+            icon: const Icon(Icons.open_in_new),
+            label: const LText('用其他应用打开 .rdp'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _shareRdpFile(HostProfile host) async {
+    final rdpCfg = host.data['rdpConfig'];
+    final domain = rdpCfg is Map ? rdpCfg['domain']?.toString().trim() : null;
+    final lines = <String>[
+      'full address:s:${host.hostname}:${host.port}',
+      if (host.username.isNotEmpty) 'username:s:${host.username}',
+      if (domain != null && domain.isNotEmpty) 'domain:s:$domain',
+      'prompt for credentials:i:1',
+    ];
+    final dir = await getTemporaryDirectory();
+    final safeName = host.label.replaceAll(RegExp(r'[^\w\-.]+'), '_');
+    final file = File('${dir.path}/$safeName.rdp');
+    await file.writeAsString('${lines.join('\r\n')}\r\n');
+    await SharePlus.instance.share(
+      ShareParams(files: [XFile(file.path, mimeType: 'application/x-rdp')]),
+    );
   }
 
   Future<void> _showHostDetails(HostProfile host) async {
@@ -319,6 +461,11 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
         ),
         actions: [
           TextButton.icon(
+            onPressed: () => Navigator.pop(context, _HostAction.test),
+            icon: const Icon(Icons.network_check_outlined),
+            label: const LText('测试连接'),
+          ),
+          TextButton.icon(
             onPressed: () => Navigator.pop(context, _HostAction.edit),
             icon: const Icon(Icons.edit_outlined),
             label: const LText('编辑'),
@@ -332,10 +479,42 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
       ),
     );
     if (!mounted) return;
-    if (action == _HostAction.edit) {
+    if (action == _HostAction.test) {
+      await _testConnection(host, vault.proxyProfiles);
+    } else if (action == _HostAction.edit) {
       await _editHost(host);
     } else if (action == _HostAction.connect) {
       await _connect(host);
+    }
+  }
+
+  Future<void> _testConnection(
+    HostProfile host,
+    List<ProxyProfile> proxyProfiles,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.showSnackBar(
+      SnackBar(content: LText('正在测试连接到 ${host.label}…')),
+    );
+    try {
+      final elapsed = await ref
+          .read(sshServiceProvider)
+          .testConnection(host, proxyProfiles);
+      if (!mounted) return;
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(
+        SnackBar(
+          content: LText(
+            '${host.label} 连接正常（延迟 ${elapsed.inMilliseconds} ms）',
+          ),
+        ),
+      );
+    } on Object catch (error) {
+      if (!mounted) return;
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(
+        SnackBar(content: LText('连接测试失败：$error')),
+      );
     }
   }
 
@@ -577,37 +756,60 @@ class _HostTree extends StatelessWidget {
         return a.toLowerCase().compareTo(b.toLowerCase());
       });
     return ListView.builder(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       itemCount: groups.length,
       itemBuilder: (context, index) {
         final group = groups[index];
         final children = grouped[group]!;
         return Card(
-          margin: const EdgeInsets.only(bottom: 10),
+          margin: const EdgeInsets.only(bottom: 6),
           clipBehavior: Clip.antiAlias,
           child: ExpansionTile(
             initiallyExpanded: true,
+            dense: true,
+            visualDensity: VisualDensity.compact,
+            tilePadding:
+                const EdgeInsets.symmetric(horizontal: 12, vertical: 0),
             leading: Icon(
               group == '未分组'
                   ? Icons.folder_off_outlined
                   : Icons.folder_outlined,
+              size: 20,
               color: Theme.of(context).colorScheme.primary,
             ),
-            title: LText(group),
-            subtitle: LText('${children.length} 台服务器'),
+            title: LText(
+              group,
+              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+            ),
+            subtitle: LText(
+              '${children.length} 台服务器',
+              style: const TextStyle(fontSize: 11),
+            ),
             children: [
               for (final host in children)
                 ListTile(
-                  contentPadding: const EdgeInsets.only(left: 28, right: 8),
+                  dense: true,
+                  visualDensity: const VisualDensity(vertical: -2),
+                  contentPadding: const EdgeInsets.only(left: 20, right: 6),
                   onTap: () => onConnect(host),
-                  leading: HostSystemIcon(host: host, size: 38),
-                  title: LText(host.label),
-                  subtitle:
-                      LText('${host.username}@${host.hostname}:${host.port}'),
+                  leading: HostSystemIcon(host: host, size: 28),
+                  title: LText(
+                    host.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 14),
+                  ),
+                  subtitle: LText(
+                    '${host.username}@${host.hostname}:${host.port}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 11),
+                  ),
                   trailing: IconButton(
                     tooltip: localized('编辑'),
+                    visualDensity: VisualDensity.compact,
                     onPressed: () => onEdit(host),
-                    icon: const Icon(Icons.more_vert),
+                    icon: const Icon(Icons.more_vert, size: 18),
                   ),
                 ),
             ],
@@ -681,6 +883,70 @@ class _HostCard extends StatelessWidget {
       );
 }
 
+class _CompactHostCard extends StatelessWidget {
+  const _CompactHostCard({
+    required this.host,
+    required this.onConnect,
+    required this.onEdit,
+  });
+  final HostProfile host;
+  final VoidCallback onConnect;
+  final VoidCallback onEdit;
+
+  @override
+  Widget build(BuildContext context) => Card(
+        margin: EdgeInsets.zero,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onConnect,
+          onLongPress: onEdit,
+          child: Padding(
+            padding: const EdgeInsets.all(10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    HostSystemIcon(host: host, size: 28),
+                    const Spacer(),
+                    if (host.pinned) const Icon(Icons.push_pin, size: 13),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: onEdit,
+                      child: const Padding(
+                        padding: EdgeInsets.all(2),
+                        child: Icon(Icons.more_horiz, size: 16),
+                      ),
+                    ),
+                  ],
+                ),
+                const Spacer(),
+                LText(
+                  host.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 13,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                LText(
+                  host.hostname,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context)
+                      .textTheme
+                      .bodySmall
+                      ?.copyWith(fontSize: 11),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+}
+
 class _HostTile extends StatelessWidget {
   const _HostTile({
     required this.host,
@@ -692,20 +958,36 @@ class _HostTile extends StatelessWidget {
   final VoidCallback onEdit;
   @override
   Widget build(BuildContext context) => Card(
+        margin: EdgeInsets.zero,
         child: ListTile(
+          dense: true,
+          visualDensity: const VisualDensity(vertical: -2),
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
           onTap: onConnect,
-          leading: HostSystemIcon(host: host, size: 42),
-          title: LText(host.label),
-          subtitle: LText('${host.username}@${host.hostname}:${host.port}'),
+          leading: HostSystemIcon(host: host, size: 30),
+          title: LText(
+            host.label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+          ),
+          subtitle: LText(
+            '${host.username}@${host.hostname}:${host.port}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 11),
+          ),
           trailing: IconButton(
+            visualDensity: VisualDensity.compact,
             onPressed: onEdit,
-            icon: const Icon(Icons.more_vert),
+            icon: const Icon(Icons.more_vert, size: 18),
           ),
         ),
       );
 }
 
-enum _HostAction { connect, edit }
+enum _HostAction { connect, edit, test }
 
 class _DetailRow extends StatelessWidget {
   const _DetailRow({

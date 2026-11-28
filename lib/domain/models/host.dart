@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import 'server_stats.dart';
 
-enum HostProtocol { ssh, telnet, mosh }
+enum HostProtocol { ssh, telnet, mosh, rdp, vnc }
 
 enum HostAuthMethod { auto, password, key }
 

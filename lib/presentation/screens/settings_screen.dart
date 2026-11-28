@@ -59,8 +59,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   var themeMode = 'dark';
   var uiThemeId = 'tokyo-night';
   var terminalFontSize = 14.0;
+  var snippetsFontSize = 14.0;
+  var settingsFontSize = 14.0;
   var sftpSyntaxHighlight = true;
   var terminalSecureKeyboard = false;
+  var confirmBeforeMultiLinePaste = true;
   var customBackgroundEnabled = false;
   var customBackgroundPath = '';
   var customBackgroundOpacity = 0.35;
@@ -138,8 +141,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     themeMode = settings.themeMode;
     uiThemeId = settings.uiThemeId;
     terminalFontSize = settings.terminalFontSize;
+    snippetsFontSize = settings.snippetsFontSize;
+    settingsFontSize = settings.settingsFontSize;
     sftpSyntaxHighlight = settings.sftpSyntaxHighlight;
     terminalSecureKeyboard = settings.terminalSecureKeyboard;
+    confirmBeforeMultiLinePaste = settings.confirmBeforeMultiLinePaste;
     customBackgroundEnabled = settings.customBackgroundEnabled;
     customBackgroundPath = settings.customBackgroundPath;
     customBackgroundOpacity = settings.customBackgroundOpacity;
@@ -169,52 +175,324 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Widget _buildSettings(
     BuildContext context,
     AutoSyncState autoSyncState,
-  ) =>
-      SafeArea(
+  ) {
+    final colors = Theme.of(context).colorScheme;
+    final brightness = themeMode == 'light'
+        ? Brightness.light
+        : themeMode == 'dark'
+            ? Brightness.dark
+            : MediaQuery.platformBrightnessOf(context);
+    final selectedTheme = NetcattyTheme.resolve(brightness, uiThemeId);
+    final syncLabel = switch (provider) {
+      SyncProviderType.webdav =>
+        endpoint.text.trim().isEmpty ? '未配置' : 'WebDAV',
+      SyncProviderType.githubGist =>
+        providerSecret.text.isEmpty ? '未登录' : 'GitHub',
+      SyncProviderType.s3 => s3Bucket.text.trim().isEmpty ? '未配置' : 'S3',
+    };
+
+    const zhLabel = '简体中文';
+    final media = MediaQuery.of(context);
+    return MediaQuery(
+      data: media.copyWith(
+        textScaler: TextScaler.linear(settingsFontSize / 14.0),
+      ),
+      child: SafeArea(
         child: Scaffold(
-          appBar: AppBar(title: const LText('设置')),
+          appBar: AppBar(
+            title: const LText('设置'),
+            centerTitle: true,
+          ),
           body: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
             children: [
-              _header('外观与终端', '移动端偏好不会覆盖桌面端专属布局字段'),
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    children: [
-                      SegmentedButton<String>(
-                        segments: const [
-                          ButtonSegment(
-                            value: 'dark',
-                            label: LText('深色'),
-                            icon: Icon(Icons.dark_mode_outlined),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                decoration: BoxDecoration(
+                  color: colors.surfaceContainerHigh,
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 48,
+                      height: 48,
+                      decoration: BoxDecoration(
+                        color: colors.primaryContainer,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Icon(
+                        Icons.pets,
+                        color: colors.primary,
+                        size: 26,
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Netcatty Mobile',
+                            style: Theme.of(context)
+                                .textTheme
+                                .titleMedium
+                                ?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                ),
                           ),
-                          ButtonSegment(
-                            value: 'light',
-                            label: LText('浅色'),
-                            icon: Icon(Icons.light_mode_outlined),
-                          ),
-                          ButtonSegment(
-                            value: 'system',
-                            label: LText('系统'),
-                            icon: Icon(Icons.brightness_auto_outlined),
+                          const SizedBox(height: 2),
+                          FutureBuilder<PackageInfo>(
+                            future: _packageInfo,
+                            builder: (context, snapshot) => LText(
+                              snapshot.hasData
+                                  ? 'v${snapshot.data!.version} · GPL-3.0-or-later'
+                                  : 'GPL-3.0-or-later',
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodySmall
+                                  ?.copyWith(
+                                    color: colors.onSurfaceVariant,
+                                  ),
+                            ),
                           ),
                         ],
-                        selected: {themeMode},
-                        onSelectionChanged: (value) =>
-                            setState(() => themeMode = value.first),
                       ),
-                      const SizedBox(height: 12),
-                      Builder(
-                        builder: (context) {
-                          final brightness = themeMode == 'light'
-                              ? Brightness.light
-                              : themeMode == 'dark'
-                                  ? Brightness.dark
-                                  : MediaQuery.platformBrightnessOf(context);
-                          final selected =
-                              NetcattyTheme.resolve(brightness, uiThemeId);
-                          return ListTile(
+                    ),
+                  ],
+                ),
+              ),
+              _sectionLabel('通用'),
+              _groupedCard([
+                _settingsTile(
+                  icon: Icons.palette_outlined,
+                  title: '外观',
+                  trailingText: selectedTheme.name,
+                  onTap: _openAppearancePage,
+                ),
+                _settingsTile(
+                  icon: Icons.terminal_outlined,
+                  title: '终端与连接',
+                  trailingText: '${terminalFontSize.toStringAsFixed(0)} pt',
+                  onTap: _openTerminalPage,
+                ),
+                _settingsTile(
+                  icon: Icons.translate_outlined,
+                  title: '语言',
+                  trailingText: language == 'en' ? 'English' : zhLabel,
+                  onTap: _selectLanguage,
+                ),
+              ]),
+              _sectionLabel('数据'),
+              _groupedCard([
+                _settingsTile(
+                  icon: Icons.cloud_outlined,
+                  title: '云同步',
+                  trailingText: syncLabel,
+                  onTap: () => _openCloudSyncPage(autoSyncState),
+                ),
+                _settingsTile(
+                  icon: Icons.vpn_key_outlined,
+                  title: 'SSH 密钥库',
+                  onTap: () => showModalBottomSheet<void>(
+                    context: context,
+                    isScrollControlled: true,
+                    useSafeArea: true,
+                    builder: (_) => const KeychainSheet(),
+                  ),
+                ),
+                _settingsTile(
+                  icon: Icons.upload_outlined,
+                  title: '导入 Netcatty JSON',
+                  showChevron: false,
+                  onTap: _import,
+                ),
+                _settingsTile(
+                  icon: Icons.download_outlined,
+                  title: '导出保险库 JSON',
+                  subtitle: '导出包含凭据，请妥善保存',
+                  showChevron: false,
+                  onTap: _export,
+                ),
+              ]),
+              _sectionLabel('Catty Agent'),
+              _groupedCard([
+                _settingsTile(
+                  icon: Icons.auto_awesome_outlined,
+                  title: '管理多个 AI 服务商',
+                  onTap: _openAiProviders,
+                ),
+              ]),
+              _sectionLabel('安全与关于'),
+              _groupedCard([
+                const ListTile(
+                  leading: Icon(Icons.security),
+                  title: LText('系统安全存储'),
+                  subtitle: LText('Android Keystore / iOS Keychain'),
+                ),
+                const ListTile(
+                  leading: Icon(Icons.fingerprint),
+                  title: LText('服务器身份验证'),
+                  subtitle: LText('每次首次连接显示 SHA-256 主机指纹'),
+                ),
+                _updateCheckTile(),
+              ]),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _sectionLabel(String title) => Padding(
+        padding: const EdgeInsets.fromLTRB(6, 20, 6, 8),
+        child: LText(
+          title,
+          style: TextStyle(
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+            fontSize: 13,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+      );
+
+  Widget _groupedCard(List<Widget> children) {
+    final colors = Theme.of(context).colorScheme;
+    final items = <Widget>[];
+    for (var i = 0; i < children.length; i++) {
+      items.add(children[i]);
+      if (i < children.length - 1) {
+        items.add(
+          Divider(
+            height: 1,
+            indent: 54,
+            color: colors.outlineVariant.withValues(alpha: .35),
+          ),
+        );
+      }
+    }
+    return Container(
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(children: items),
+    );
+  }
+
+  Widget _settingsTile({
+    required IconData icon,
+    required String title,
+    String? subtitle,
+    String? trailingText,
+    bool showChevron = true,
+    required VoidCallback onTap,
+  }) {
+    final colors = Theme.of(context).colorScheme;
+    return ListTile(
+      leading: Icon(icon, color: colors.onSurfaceVariant),
+      title: LText(title),
+      subtitle: subtitle == null ? null : LText(subtitle),
+      trailing: (trailingText == null && !showChevron)
+          ? null
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (trailingText != null)
+                  LText(
+                    trailingText,
+                    style: TextStyle(
+                      color: colors.onSurfaceVariant,
+                      fontSize: 14,
+                    ),
+                  ),
+                if (showChevron) ...[
+                  if (trailingText != null) const SizedBox(width: 4),
+                  Icon(Icons.chevron_right, color: colors.onSurfaceVariant),
+                ],
+              ],
+            ),
+      onTap: onTap,
+    );
+  }
+
+  Future<void> _selectLanguage() async {
+    final chosen = await showModalBottomSheet<String>(
+      context: context,
+      useSafeArea: true,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 8),
+            ListTile(
+              title: const LText('简体中文'),
+              trailing: language == 'zh-CN' ? const Icon(Icons.check) : null,
+              onTap: () => Navigator.pop(context, 'zh-CN'),
+            ),
+            ListTile(
+              title: const LText('English'),
+              trailing: language == 'en' ? const Icon(Icons.check) : null,
+              onTap: () => Navigator.pop(context, 'en'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (chosen == null || chosen == language || !mounted) return;
+    setState(() => language = chosen);
+    await _saveAppearance();
+  }
+
+  Future<void> _openAppearancePage() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (context) => StatefulBuilder(
+          builder: (context, setPageState) {
+            final brightness = themeMode == 'light'
+                ? Brightness.light
+                : themeMode == 'dark'
+                    ? Brightness.dark
+                    : MediaQuery.platformBrightnessOf(context);
+            final selected = NetcattyTheme.resolve(brightness, uiThemeId);
+            return Scaffold(
+              appBar: AppBar(title: const LText('外观')),
+              body: ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        children: [
+                          SegmentedButton<String>(
+                            segments: const [
+                              ButtonSegment(
+                                value: 'dark',
+                                label: LText('深色'),
+                                icon: Icon(Icons.dark_mode_outlined),
+                              ),
+                              ButtonSegment(
+                                value: 'light',
+                                label: LText('浅色'),
+                                icon: Icon(Icons.light_mode_outlined),
+                              ),
+                              ButtonSegment(
+                                value: 'system',
+                                label: LText('系统'),
+                                icon: Icon(Icons.brightness_auto_outlined),
+                              ),
+                            ],
+                            selected: {themeMode},
+                            onSelectionChanged: (value) {
+                              setState(() => themeMode = value.first);
+                              setPageState(() {});
+                            },
+                          ),
+                          const SizedBox(height: 12),
+                          ListTile(
                             contentPadding: EdgeInsets.zero,
                             leading: CircleAvatar(
                               backgroundColor: selected.background,
@@ -228,537 +506,589 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               '${selected.name} · ${NetcattyTheme.presets(brightness).length} 种可选',
                             ),
                             trailing: const Icon(Icons.chevron_right),
-                            onTap: () => _selectTheme(brightness),
-                          );
-                        },
-                      ),
-                      SwitchListTile(
-                        key: const ValueKey('custom-background-switch'),
-                        contentPadding: EdgeInsets.zero,
-                        title: const LText('自定义背景'),
-                        subtitle: LText(
-                          customBackgroundPath.isEmpty
-                              ? '选择图片后可调整显示效果'
-                              : '背景图片已保存到 App 本地目录',
-                        ),
-                        value: customBackgroundEnabled,
-                        onChanged: (value) async {
-                          if (value && customBackgroundPath.isEmpty) {
-                            await _pickBackgroundImage();
-                            return;
-                          }
-                          if (mounted) {
-                            setState(() => customBackgroundEnabled = value);
-                          }
-                        },
-                      ),
-                      if (customBackgroundEnabled) ...[
-                        SegmentedButton<String>(
-                          key: const ValueKey('custom-background-scope'),
-                          expandedInsets: EdgeInsets.zero,
-                          segments: const [
-                            ButtonSegment(
-                              value: 'global',
-                              icon: Icon(Icons.layers_outlined),
-                              label: LText('全局背景'),
+                            onTap: () async {
+                              await _selectTheme(brightness);
+                              if (context.mounted) setPageState(() {});
+                            },
+                          ),
+                          SwitchListTile(
+                            key: const ValueKey('custom-background-switch'),
+                            contentPadding: EdgeInsets.zero,
+                            title: const LText('自定义背景'),
+                            subtitle: LText(
+                              customBackgroundPath.isEmpty
+                                  ? '选择图片后可调整显示效果'
+                                  : '背景图片已保存到 App 本地目录',
                             ),
-                            ButtonSegment(
-                              value: 'terminal',
-                              icon: Icon(Icons.terminal_outlined),
-                              label: LText('仅终端'),
+                            value: customBackgroundEnabled,
+                            onChanged: (value) async {
+                              if (value && customBackgroundPath.isEmpty) {
+                                await _pickBackgroundImage();
+                                if (context.mounted) setPageState(() {});
+                                return;
+                              }
+                              if (mounted) {
+                                setState(() => customBackgroundEnabled = value);
+                                setPageState(() {});
+                              }
+                            },
+                          ),
+                          if (customBackgroundEnabled) ...[
+                            SegmentedButton<String>(
+                              key: const ValueKey('custom-background-scope'),
+                              expandedInsets: EdgeInsets.zero,
+                              segments: const [
+                                ButtonSegment(
+                                  value: 'global',
+                                  icon: Icon(Icons.layers_outlined),
+                                  label: LText('全局背景'),
+                                ),
+                                ButtonSegment(
+                                  value: 'terminal',
+                                  icon: Icon(Icons.terminal_outlined),
+                                  label: LText('仅终端'),
+                                ),
+                              ],
+                              selected: {customBackgroundScope},
+                              onSelectionChanged: (value) {
+                                setState(
+                                  () => customBackgroundScope = value.first,
+                                );
+                                setPageState(() {});
+                              },
+                            ),
+                            const SizedBox(height: 6),
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: LText(
+                                customBackgroundScope == 'global'
+                                    ? '背景应用到所有页面、顶部栏和底部导航栏'
+                                    : '背景仅应用到终端页面',
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            _backgroundPreview(),
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: OutlinedButton.icon(
+                                    key: const ValueKey(
+                                      'custom-background-picker',
+                                    ),
+                                    onPressed: () async {
+                                      await _pickBackgroundImage();
+                                      if (context.mounted) setPageState(() {});
+                                    },
+                                    icon: const Icon(Icons.image_outlined),
+                                    label: LText(
+                                      customBackgroundPath.isEmpty
+                                          ? '选择背景图片'
+                                          : '更换背景图片',
+                                    ),
+                                  ),
+                                ),
+                                if (customBackgroundPath.isNotEmpty) ...[
+                                  const SizedBox(width: 8),
+                                  IconButton.outlined(
+                                    key: const ValueKey(
+                                      'custom-background-remove',
+                                    ),
+                                    tooltip: localized('移除背景图片'),
+                                    onPressed: () async {
+                                      await _removeBackgroundImage();
+                                      if (context.mounted) setPageState(() {});
+                                    },
+                                    icon: const Icon(Icons.delete_outline),
+                                  ),
+                                ],
+                              ],
+                            ),
+                            Row(
+                              children: [
+                                const LText('背景不透明度'),
+                                Expanded(
+                                  child: Slider(
+                                    key: const ValueKey(
+                                      'custom-background-opacity',
+                                    ),
+                                    value: customBackgroundOpacity,
+                                    min: 0.05,
+                                    max: 1,
+                                    divisions: 19,
+                                    label:
+                                        '${(customBackgroundOpacity * 100).round()}%',
+                                    onChanged: (value) {
+                                      setState(
+                                        () => customBackgroundOpacity = value,
+                                      );
+                                      setPageState(() {});
+                                    },
+                                  ),
+                                ),
+                                SizedBox(
+                                  width: 42,
+                                  child: LText(
+                                    '${(customBackgroundOpacity * 100).round()}%',
+                                    textAlign: TextAlign.end,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            DropdownButtonFormField<String>(
+                              key: ValueKey(
+                                'custom-background-alignment-$customBackgroundAlignment',
+                              ),
+                              initialValue: customBackgroundAlignment,
+                              decoration: LInputDecoration(labelText: '背景对齐方式'),
+                              items: [
+                                for (final value
+                                    in supportedCustomBackgroundAlignments)
+                                  DropdownMenuItem(
+                                    value: value,
+                                    child: LText(
+                                      _backgroundAlignmentLabel(value),
+                                    ),
+                                  ),
+                              ],
+                              onChanged: (value) {
+                                if (value != null) {
+                                  setState(
+                                    () => customBackgroundAlignment = value,
+                                  );
+                                  setPageState(() {});
+                                }
+                              },
                             ),
                           ],
-                          selected: {customBackgroundScope},
-                          onSelectionChanged: (value) => setState(
-                            () => customBackgroundScope = value.first,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: LText(
-                            customBackgroundScope == 'global'
-                                ? '背景应用到所有页面、顶部栏和底部导航栏'
-                                : '背景仅应用到终端页面',
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        _backgroundPreview(),
-                        const SizedBox(height: 8),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: OutlinedButton.icon(
-                                key: const ValueKey(
-                                  'custom-background-picker',
-                                ),
-                                onPressed: _pickBackgroundImage,
-                                icon: const Icon(Icons.image_outlined),
-                                label: LText(
-                                  customBackgroundPath.isEmpty
-                                      ? '选择背景图片'
-                                      : '更换背景图片',
+                          const SizedBox(height: 12),
+                          Row(
+                            children: [
+                              const LText('片段页面字号'),
+                              Expanded(
+                                child: Slider(
+                                  value: snippetsFontSize,
+                                  min: minUiFontSize,
+                                  max: maxUiFontSize,
+                                  divisions: 12,
+                                  label: snippetsFontSize.toStringAsFixed(0),
+                                  onChanged: (value) {
+                                    setState(() => snippetsFontSize = value);
+                                    setPageState(() {});
+                                  },
                                 ),
                               ),
-                            ),
-                            if (customBackgroundPath.isNotEmpty) ...[
-                              const SizedBox(width: 8),
-                              IconButton.outlined(
-                                key: const ValueKey(
-                                  'custom-background-remove',
-                                ),
-                                tooltip: localized('移除背景图片'),
-                                onPressed: _removeBackgroundImage,
-                                icon: const Icon(Icons.delete_outline),
-                              ),
+                              LText(
+                                  '${snippetsFontSize.toStringAsFixed(0)} pt'),
                             ],
-                          ],
-                        ),
+                          ),
+                          Row(
+                            children: [
+                              const LText('设置页面字号'),
+                              Expanded(
+                                child: Slider(
+                                  value: settingsFontSize,
+                                  min: minUiFontSize,
+                                  max: maxUiFontSize,
+                                  divisions: 12,
+                                  label: settingsFontSize.toStringAsFixed(0),
+                                  onChanged: (value) {
+                                    setState(() => settingsFontSize = value);
+                                    setPageState(() {});
+                                  },
+                                ),
+                              ),
+                              LText(
+                                  '${settingsFontSize.toStringAsFixed(0)} pt'),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          SizedBox(
+                            width: double.infinity,
+                            child: FilledButton(
+                              onPressed: _saveAppearance,
+                              child: const LText('保存外观设置'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openTerminalPage() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (context) => StatefulBuilder(
+          builder: (context, setPageState) => Scaffold(
+            appBar: AppBar(title: const LText('终端与连接')),
+            body: ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      children: [
                         Row(
                           children: [
-                            const LText('背景不透明度'),
+                            const LText('终端字号'),
                             Expanded(
                               child: Slider(
-                                key: const ValueKey(
-                                  'custom-background-opacity',
-                                ),
-                                value: customBackgroundOpacity,
-                                min: 0.05,
-                                max: 1,
-                                divisions: 19,
-                                label:
-                                    '${(customBackgroundOpacity * 100).round()}%',
-                                onChanged: (value) => setState(
-                                  () => customBackgroundOpacity = value,
-                                ),
+                                value: terminalFontSize,
+                                min: minTerminalFontSize,
+                                max: maxTerminalFontSize,
+                                divisions: 18,
+                                label: terminalFontSize.toStringAsFixed(0),
+                                onChanged: (value) {
+                                  setState(() => terminalFontSize = value);
+                                  setPageState(() {});
+                                },
                               ),
                             ),
-                            SizedBox(
-                              width: 42,
-                              child: LText(
-                                '${(customBackgroundOpacity * 100).round()}%',
-                                textAlign: TextAlign.end,
-                              ),
-                            ),
+                            LText('${terminalFontSize.toStringAsFixed(0)} pt'),
                           ],
                         ),
-                        DropdownButtonFormField<String>(
-                          key: ValueKey(
-                            'custom-background-alignment-$customBackgroundAlignment',
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const LText('系统安全键盘'),
+                          subtitle: const LText(
+                            '使用系统密码键盘并关闭联想学习；终端快捷键仍可输入 Ctrl 组合键',
                           ),
-                          initialValue: customBackgroundAlignment,
-                          decoration: LInputDecoration(labelText: '背景对齐方式'),
-                          items: [
-                            for (final value
-                                in supportedCustomBackgroundAlignments)
-                              DropdownMenuItem(
-                                value: value,
-                                child: LText(
-                                  _backgroundAlignmentLabel(value),
-                                ),
-                              ),
-                          ],
+                          value: terminalSecureKeyboard,
+                          onChanged: _savingTerminalSecureKeyboard
+                              ? null
+                              : (value) async {
+                                  await _setTerminalSecureKeyboard(value);
+                                  if (context.mounted) setPageState(() {});
+                                },
+                        ),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const LText('多行粘贴前二次确认'),
+                          subtitle: const LText('粘贴包含换行符的内容时弹窗确认，防止误执行命令'),
+                          value: confirmBeforeMultiLinePaste,
                           onChanged: (value) {
-                            if (value != null) {
-                              setState(
-                                () => customBackgroundAlignment = value,
-                              );
-                            }
+                            setState(
+                              () => confirmBeforeMultiLinePaste = value,
+                            );
+                            setPageState(() {});
                           },
                         ),
-                        const SizedBox(height: 8),
-                      ],
-                      Row(
-                        children: [
-                          const LText('终端字号'),
-                          Expanded(
-                            child: Slider(
-                              value: terminalFontSize,
-                              min: minTerminalFontSize,
-                              max: maxTerminalFontSize,
-                              divisions: 18,
-                              label: terminalFontSize.toStringAsFixed(0),
-                              onChanged: (value) =>
-                                  setState(() => terminalFontSize = value),
-                            ),
-                          ),
-                          LText(terminalFontSize.toStringAsFixed(0)),
-                        ],
-                      ),
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const LText('系统安全键盘'),
-                        subtitle: const LText(
-                          '使用系统密码键盘并关闭联想学习；终端快捷键仍可输入 Ctrl 组合键',
-                        ),
-                        value: terminalSecureKeyboard,
-                        onChanged: _savingTerminalSecureKeyboard
-                            ? null
-                            : _setTerminalSecureKeyboard,
-                      ),
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const LText('SFTP 代码高亮'),
-                        subtitle: const LText('编辑文件时显示语法颜色'),
-                        value: sftpSyntaxHighlight,
-                        onChanged: (value) =>
-                            setState(() => sftpSyntaxHighlight = value),
-                      ),
-                      const SizedBox(height: 8),
-                      SegmentedButton<String>(
-                        segments: const [
-                          ButtonSegment(
-                            value: 'zh-CN',
-                            label: LText('中文'),
-                          ),
-                          ButtonSegment(
-                            value: 'en',
-                            label: LText('英文'),
-                          ),
-                        ],
-                        selected: {language},
-                        onSelectionChanged: (value) =>
-                            setState(() => language = value.first),
-                      ),
-                      SizedBox(
-                        width: double.infinity,
-                        child: OutlinedButton(
-                          onPressed: _saveAppearance,
-                          child: const LText('保存外观设置'),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              _header('云同步', '兼容桌面端 netcatty-vault.json 加密格式'),
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    children: [
-                      SegmentedButton<SyncProviderType>(
-                        expandedInsets: EdgeInsets.zero,
-                        segments: const [
-                          ButtonSegment(
-                            value: SyncProviderType.webdav,
-                            label: _AdaptiveSyncProviderLabel('WebDAV'),
-                            icon: Icon(Icons.cloud_outlined),
-                          ),
-                          ButtonSegment(
-                            value: SyncProviderType.githubGist,
-                            label: _AdaptiveSyncProviderLabel('GitHub'),
-                            icon: Icon(Icons.code),
-                          ),
-                          ButtonSegment(
-                            value: SyncProviderType.s3,
-                            label: _AdaptiveSyncProviderLabel('S3'),
-                            icon: Icon(Icons.storage_outlined),
-                          ),
-                        ],
-                        selected: {provider},
-                        onSelectionChanged: (value) => setState(() {
-                          provider = value.first;
-                          _syncVersions = null;
-                          _syncVersionsError = null;
-                        }),
-                      ),
-                      const SizedBox(height: 14),
-                      if (provider == SyncProviderType.webdav) ...[
-                        TextField(
-                          controller: endpoint,
-                          keyboardType: TextInputType.url,
-                          decoration: LInputDecoration(
-                            labelText: 'WebDAV 地址',
-                            hintText: 'https://dav.example.com/netcatty',
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        TextField(
-                          controller: username,
-                          decoration: LInputDecoration(labelText: '用户名'),
-                        ),
-                        const SizedBox(height: 10),
-                        TextField(
-                          controller: providerSecret,
-                          obscureText: true,
-                          decoration: LInputDecoration(labelText: '密码 / 应用密码'),
-                        ),
-                      ] else if (provider == SyncProviderType.s3) ...[
-                        TextField(
-                          controller: endpoint,
-                          keyboardType: TextInputType.url,
-                          decoration: LInputDecoration(
-                            labelText: 'S3 Endpoint',
-                            hintText: 'https://s3.example.com',
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: TextField(
-                                controller: s3Region,
-                                decoration: LInputDecoration(
-                                  labelText: 'Region',
-                                  hintText: 'us-east-1',
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: TextField(
-                                controller: s3Bucket,
-                                decoration: LInputDecoration(
-                                  labelText: 'Bucket',
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 10),
-                        TextField(
-                          controller: s3AccessKeyId,
-                          decoration: LInputDecoration(
-                            labelText: 'Access Key ID',
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        TextField(
-                          controller: providerSecret,
-                          obscureText: true,
-                          onChanged: (_) => setState(() {}),
-                          decoration: LInputDecoration(
-                            labelText: 'Secret Access Key',
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        TextField(
-                          controller: s3SessionToken,
-                          obscureText: true,
-                          decoration: LInputDecoration(
-                            labelText: 'Session Token（可选）',
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        TextField(
-                          controller: s3Prefix,
-                          decoration: LInputDecoration(
-                            labelText: '对象前缀（可选）',
-                            hintText: 'netcatty/mobile',
-                          ),
-                        ),
                         SwitchListTile(
                           contentPadding: EdgeInsets.zero,
-                          title: const LText('使用路径式访问'),
-                          subtitle: const LText(
-                            '兼容 MinIO 等自建 S3，默认开启',
-                          ),
-                          value: s3ForcePathStyle,
-                          onChanged: (value) =>
-                              setState(() => s3ForcePathStyle = value),
+                          title: const LText('SFTP 代码高亮'),
+                          subtitle: const LText('编辑文件时显示语法颜色'),
+                          value: sftpSyntaxHighlight,
+                          onChanged: (value) {
+                            setState(() => sftpSyntaxHighlight = value);
+                            setPageState(() {});
+                          },
                         ),
-                        SwitchListTile(
-                          contentPadding: EdgeInsets.zero,
-                          title: const LText('允许不安全连接'),
-                          subtitle: const LText(
-                            '仅用于 HTTP 或自签名 HTTPS，存在安全风险',
-                          ),
-                          value: s3AllowInsecure,
-                          onChanged: (value) =>
-                              setState(() => s3AllowInsecure = value),
-                        ),
+                        const SizedBox(height: 12),
                         SizedBox(
                           width: double.infinity,
-                          child: OutlinedButton.icon(
-                            onPressed: _busy ? null : _testS3Connection,
-                            icon: const Icon(Icons.wifi_tethering_outlined),
-                            label: const LText('测试 S3 连接'),
+                          child: FilledButton(
+                            onPressed: _saveAppearance,
+                            child: const LText('保存设置'),
                           ),
                         ),
-                        const SizedBox(height: 10),
-                        _syncVersionsCard(),
-                      ] else ...[
-                        ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          leading: CircleAvatar(
-                            child: Icon(
-                              providerSecret.text.isEmpty
-                                  ? Icons.login
-                                  : Icons.check,
-                            ),
-                          ),
-                          title: LText(
-                            providerSecret.text.isEmpty
-                                ? '尚未登录 GitHub'
-                                : '已连接 GitHub',
-                          ),
-                          subtitle: LText(
-                            _githubUser == null
-                                ? '登录后自动查找或创建 Netcatty Gist'
-                                : '@$_githubUser · 自动同步私有 Gist',
-                          ),
-                        ),
-                        SizedBox(
-                          width: double.infinity,
-                          child: providerSecret.text.isEmpty
-                              ? FilledButton.icon(
-                                  onPressed: _busy ? null : _connectGitHub,
-                                  icon: const Icon(Icons.login),
-                                  label: const LText('登录 GitHub'),
-                                )
-                              : OutlinedButton.icon(
-                                  onPressed: _busy ? null : _logoutGitHub,
-                                  icon: const Icon(Icons.logout),
-                                  label: const LText('退出 GitHub'),
-                                ),
-                        ),
-                        const SizedBox(height: 10),
-                        _syncVersionsCard(),
-                        GitHubManualConfig(
-                            resourceId: resourceId,
-                            secret: providerSecret,
-                            onSecretChanged: (_) => setState(() {})),
                       ],
-                      const SizedBox(height: 10),
-                      TextField(
-                        controller: masterPassword,
-                        obscureText: true,
-                        decoration: LInputDecoration(
-                          labelText: 'Netcatty 同步主密码',
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      SwitchListTile(
-                        key: const ValueKey('cloud-auto-sync'),
-                        contentPadding: EdgeInsets.zero,
-                        secondary: autoSyncState.syncing
-                            ? const SizedBox.square(
-                                dimension: 24,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2.5,
-                                ),
-                              )
-                            : const Icon(Icons.sync_outlined),
-                        title: const LText('自动同步'),
-                        subtitle: LText(_autoSyncStatus(autoSyncState)),
-                        value: autoSyncEnabled,
-                        onChanged:
-                            _busy || _savingAutoSync ? null : _setAutoSync,
-                      ),
-                      const SizedBox(height: 14),
-                      SizedBox(
-                        width: double.infinity,
-                        child: FilledButton.icon(
-                          key: const ValueKey('cloud-sync-now'),
-                          onPressed: _busy ? null : _sync,
-                          icon: const Icon(Icons.sync_outlined),
-                          label: const LText('立即同步'),
-                        ),
-                      ),
-                      if (_busy)
-                        const Padding(
-                          padding: EdgeInsets.only(top: 12),
-                          child: LinearProgressIndicator(),
-                        ),
-                    ],
+                    ),
                   ),
                 ),
-              ),
-              _header('Catty Agent', '使用 OpenAI 兼容接口连续对话，命令执行前始终确认'),
-              ListTile(
-                leading: const Icon(Icons.dns_outlined),
-                title: const LText('管理多个 AI 服务商'),
-                subtitle: const LText('独立地址、密钥、模型与兼容参数，仅保存在本机'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: _openAiProviders,
-              ),
-              _header('数据管理', '导入导出会保留桌面端未知字段和插件数据'),
-              Card(
-                child: Column(
-                  children: [
-                    ListTile(
-                      leading: const Icon(Icons.key_outlined),
-                      title: const LText('SSH 密钥库'),
-                      subtitle: const LText('导入私钥与口令'),
-                      onTap: () => showModalBottomSheet<void>(
-                        context: context,
-                        isScrollControlled: true,
-                        useSafeArea: true,
-                        builder: (_) => const KeychainSheet(),
-                      ),
-                    ),
-                    const Divider(height: 1),
-                    ListTile(
-                      leading: const Icon(Icons.file_upload_outlined),
-                      title: const LText('导入 Netcatty JSON'),
-                      subtitle: const LText('支持桌面端解密后的保险库数据'),
-                      onTap: _import,
-                    ),
-                    const Divider(height: 1),
-                    ListTile(
-                      leading: const Icon(Icons.file_download_outlined),
-                      title: const LText('导出保险库 JSON'),
-                      subtitle: const LText('导出包含凭据，请妥善保存'),
-                      onTap: _export,
-                    ),
-                  ],
-                ),
-              ),
-              _header('安全', null),
-              const Card(
-                child: Column(
-                  children: [
-                    ListTile(
-                      leading: Icon(Icons.security),
-                      title: LText('系统安全存储'),
-                      subtitle: LText('Android Keystore / iOS Keychain'),
-                    ),
-                    Divider(height: 1),
-                    ListTile(
-                      leading: Icon(Icons.fingerprint),
-                      title: LText('服务器身份验证'),
-                      subtitle: LText('每次首次连接显示 SHA-256 主机指纹'),
-                    ),
-                  ],
-                ),
-              ),
-              _header('关于与更新', '自动检查 GitHub 上的最新正式版本'),
-              Card(child: _updateCheckTile()),
-              const SizedBox(height: 20),
-              Center(
-                child: FutureBuilder<PackageInfo>(
-                  future: _packageInfo,
-                  builder: (context, snapshot) => LText(
-                    snapshot.hasData
-                        ? 'Netcatty Mobile ${snapshot.data!.version} · GPL-3.0-or-later'
-                        : 'Netcatty Mobile · GPL-3.0-or-later',
-                  ),
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
-      );
+      ),
+    );
+  }
 
-  Widget _header(String title, String? subtitle) => Padding(
-        padding: const EdgeInsets.fromLTRB(4, 20, 4, 8),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            LText(title, style: const TextStyle(fontWeight: FontWeight.w600)),
-            if (subtitle != null)
-              LText(
-                subtitle,
-                style: TextStyle(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  fontSize: 12,
+  Future<void> _openCloudSyncPage(AutoSyncState initialAutoSyncState) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (context) => Consumer(
+          builder: (context, ref, _) {
+            final autoSyncState = ref.watch(autoSyncControllerProvider);
+            return StatefulBuilder(
+              builder: (context, setPageState) => Scaffold(
+                appBar: AppBar(title: const LText('云同步')),
+                body: ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          children: [
+                            SegmentedButton<SyncProviderType>(
+                              expandedInsets: EdgeInsets.zero,
+                              segments: const [
+                                ButtonSegment(
+                                  value: SyncProviderType.webdav,
+                                  label: _AdaptiveSyncProviderLabel('WebDAV'),
+                                  icon: Icon(Icons.cloud_outlined),
+                                ),
+                                ButtonSegment(
+                                  value: SyncProviderType.githubGist,
+                                  label: _AdaptiveSyncProviderLabel('GitHub'),
+                                  icon: Icon(Icons.code),
+                                ),
+                                ButtonSegment(
+                                  value: SyncProviderType.s3,
+                                  label: _AdaptiveSyncProviderLabel('S3'),
+                                  icon: Icon(Icons.storage_outlined),
+                                ),
+                              ],
+                              selected: {provider},
+                              onSelectionChanged: (value) {
+                                setState(() {
+                                  provider = value.first;
+                                  _syncVersions = null;
+                                  _syncVersionsError = null;
+                                });
+                                setPageState(() {});
+                              },
+                            ),
+                            const SizedBox(height: 14),
+                            if (provider == SyncProviderType.webdav) ...[
+                              TextField(
+                                controller: endpoint,
+                                keyboardType: TextInputType.url,
+                                decoration: LInputDecoration(
+                                  labelText: 'WebDAV 地址',
+                                  hintText: 'https://dav.example.com/netcatty',
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              TextField(
+                                controller: username,
+                                decoration: LInputDecoration(labelText: '用户名'),
+                              ),
+                              const SizedBox(height: 10),
+                              TextField(
+                                controller: providerSecret,
+                                obscureText: true,
+                                decoration: LInputDecoration(
+                                  labelText: '密码 / 应用密码',
+                                ),
+                              ),
+                            ] else if (provider == SyncProviderType.s3) ...[
+                              TextField(
+                                controller: endpoint,
+                                keyboardType: TextInputType.url,
+                                decoration: LInputDecoration(
+                                  labelText: 'S3 Endpoint',
+                                  hintText: 'https://s3.example.com',
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: TextField(
+                                      controller: s3Region,
+                                      decoration: LInputDecoration(
+                                        labelText: 'Region',
+                                        hintText: 'us-east-1',
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: TextField(
+                                      controller: s3Bucket,
+                                      decoration: LInputDecoration(
+                                        labelText: 'Bucket',
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 10),
+                              TextField(
+                                controller: s3AccessKeyId,
+                                decoration: LInputDecoration(
+                                  labelText: 'Access Key ID',
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              TextField(
+                                controller: providerSecret,
+                                obscureText: true,
+                                onChanged: (_) => setPageState(() {}),
+                                decoration: LInputDecoration(
+                                  labelText: 'Secret Access Key',
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              TextField(
+                                controller: s3SessionToken,
+                                obscureText: true,
+                                decoration: LInputDecoration(
+                                  labelText: 'Session Token（可选）',
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              TextField(
+                                controller: s3Prefix,
+                                decoration: LInputDecoration(
+                                  labelText: '对象前缀（可选）',
+                                  hintText: 'netcatty/mobile',
+                                ),
+                              ),
+                              SwitchListTile(
+                                contentPadding: EdgeInsets.zero,
+                                title: const LText('使用路径式访问'),
+                                subtitle: const LText('兼容 MinIO 等自建 S3，默认开启'),
+                                value: s3ForcePathStyle,
+                                onChanged: (value) {
+                                  setState(() => s3ForcePathStyle = value);
+                                  setPageState(() {});
+                                },
+                              ),
+                              SwitchListTile(
+                                contentPadding: EdgeInsets.zero,
+                                title: const LText('允许不安全连接'),
+                                subtitle: const LText(
+                                  '仅用于 HTTP 或自签名 HTTPS，存在安全风险',
+                                ),
+                                value: s3AllowInsecure,
+                                onChanged: (value) {
+                                  setState(() => s3AllowInsecure = value);
+                                  setPageState(() {});
+                                },
+                              ),
+                              SizedBox(
+                                width: double.infinity,
+                                child: OutlinedButton.icon(
+                                  onPressed: _busy ? null : _testS3Connection,
+                                  icon: const Icon(
+                                    Icons.wifi_tethering_outlined,
+                                  ),
+                                  label: const LText('测试 S3 连接'),
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              _syncVersionsCard(),
+                            ] else ...[
+                              ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                leading: CircleAvatar(
+                                  child: Icon(
+                                    providerSecret.text.isEmpty
+                                        ? Icons.login
+                                        : Icons.check,
+                                  ),
+                                ),
+                                title: LText(
+                                  providerSecret.text.isEmpty
+                                      ? '尚未登录 GitHub'
+                                      : '已连接 GitHub',
+                                ),
+                                subtitle: LText(
+                                  _githubUser == null
+                                      ? '登录后自动查找或创建 Netcatty Gist'
+                                      : '@$_githubUser · 自动同步私有 Gist',
+                                ),
+                              ),
+                              SizedBox(
+                                width: double.infinity,
+                                child: providerSecret.text.isEmpty
+                                    ? FilledButton.icon(
+                                        onPressed:
+                                            _busy ? null : _connectGitHub,
+                                        icon: const Icon(Icons.login),
+                                        label: const LText('登录 GitHub'),
+                                      )
+                                    : OutlinedButton.icon(
+                                        onPressed: _busy ? null : _logoutGitHub,
+                                        icon: const Icon(Icons.logout),
+                                        label: const LText('退出 GitHub'),
+                                      ),
+                              ),
+                              const SizedBox(height: 10),
+                              _syncVersionsCard(),
+                              GitHubManualConfig(
+                                resourceId: resourceId,
+                                secret: providerSecret,
+                                onSecretChanged: (_) => setPageState(() {}),
+                              ),
+                            ],
+                            const SizedBox(height: 10),
+                            TextField(
+                              controller: masterPassword,
+                              obscureText: true,
+                              decoration: LInputDecoration(
+                                labelText: 'Netcatty 同步主密码',
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            SwitchListTile(
+                              key: const ValueKey('cloud-auto-sync'),
+                              contentPadding: EdgeInsets.zero,
+                              secondary: autoSyncState.syncing
+                                  ? const SizedBox.square(
+                                      dimension: 24,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2.5,
+                                      ),
+                                    )
+                                  : const Icon(Icons.sync_outlined),
+                              title: const LText('自动同步'),
+                              subtitle: LText(_autoSyncStatus(autoSyncState)),
+                              value: autoSyncEnabled,
+                              onChanged: _busy || _savingAutoSync
+                                  ? null
+                                  : (value) async {
+                                      await _setAutoSync(value);
+                                      if (context.mounted) setPageState(() {});
+                                    },
+                            ),
+                            const SizedBox(height: 14),
+                            SizedBox(
+                              width: double.infinity,
+                              child: FilledButton.icon(
+                                key: const ValueKey('cloud-sync-now'),
+                                onPressed: _busy
+                                    ? null
+                                    : () async {
+                                        await _sync();
+                                        if (context.mounted) {
+                                          setPageState(() {});
+                                        }
+                                      },
+                                icon: const Icon(Icons.sync_outlined),
+                                label: const LText('立即同步'),
+                              ),
+                            ),
+                            if (_busy)
+                              const Padding(
+                                padding: EdgeInsets.only(top: 12),
+                                child: LinearProgressIndicator(),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-          ],
+            );
+          },
         ),
-      );
+      ),
+    );
+  }
 
   Widget _syncVersionsCard() {
     final colors = Theme.of(context).colorScheme;
@@ -1292,8 +1622,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             themeMode: themeMode,
             uiThemeId: uiThemeId,
             terminalFontSize: terminalFontSize,
+            snippetsFontSize: snippetsFontSize,
+            settingsFontSize: settingsFontSize,
             sftpSyntaxHighlight: sftpSyntaxHighlight,
             terminalSecureKeyboard: terminalSecureKeyboard,
+            confirmBeforeMultiLinePaste: confirmBeforeMultiLinePaste,
             customBackgroundEnabled: customBackgroundEnabled,
             customBackgroundPath: customBackgroundPath,
             customBackgroundOpacity: customBackgroundOpacity,

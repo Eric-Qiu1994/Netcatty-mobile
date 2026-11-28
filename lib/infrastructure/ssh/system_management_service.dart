@@ -1321,6 +1321,17 @@ class SystemManagementService {
           ),
       };
 
+  Future<List<RemoteListeningPort>> listListeningPorts(
+    ActiveTerminalSession session,
+  ) async {
+    final result = await _executeSession(
+      session,
+      'LC_ALL=C ss -tulnp 2>/dev/null || LC_ALL=C netstat -tulnp 2>/dev/null',
+      acceptedExitCodes: const {0, 1},
+    );
+    return parseListeningPorts(result.stdout);
+  }
+
   Future<_RemoteResult> _executeSession(
     ActiveTerminalSession session,
     String command, {
@@ -1618,3 +1629,80 @@ const _systemdServiceListCommand =
     "LC_ALL=C systemctl list-units --all --type=service --no-legend --no-pager --plain 2>/dev/null; printf '\\n$_serviceListMarker\\n'; LC_ALL=C systemctl list-unit-files --type=service --no-legend --no-pager 2>/dev/null";
 const _openRcServiceListCommand =
     "LC_ALL=C rc-status -a 2>&1; printf '\\n$_serviceListMarker\\n'; LC_ALL=C rc-update show -v 2>&1";
+
+List<RemoteListeningPort> parseListeningPorts(String output) {
+  final seen = <String>{};
+  final ports = <RemoteListeningPort>[];
+
+  for (final rawLine in output.split('\n')) {
+    final line = rawLine.trim();
+    if (line.isEmpty) continue;
+    final lower = line.toLowerCase();
+    if (lower.startsWith('netid') ||
+        lower.startsWith('proto') ||
+        lower.startsWith('active internet')) {
+      continue;
+    }
+
+    final parts = line.split(RegExp(r'\s+'));
+    if (parts.length < 5) continue;
+    final proto = parts[0].toLowerCase();
+    if (!proto.startsWith('tcp') && !proto.startsWith('udp')) continue;
+
+    final isSs = parts[1].toUpperCase() == 'LISTEN' ||
+        parts[1].toUpperCase() == 'UNCONN' ||
+        int.tryParse(parts[1]) == null;
+    final localCol = isSs ? parts[4] : parts[3];
+    final parsedEndpoint = _splitHostPort(localCol);
+    if (parsedEndpoint == null) continue;
+
+    final (address, port) = parsedEndpoint;
+    var processName = '';
+    int? pid;
+
+    final ssMatch = RegExp(r'users:\(\("([^"]+)",pid=(\d+)').firstMatch(line);
+    if (ssMatch != null) {
+      processName = ssMatch.group(1) ?? '';
+      pid = int.tryParse(ssMatch.group(2) ?? '');
+    } else {
+      final netstatMatch = RegExp(r'(\d+)/([^\s]+)').firstMatch(parts.last);
+      if (netstatMatch != null) {
+        pid = int.tryParse(netstatMatch.group(1) ?? '');
+        processName = netstatMatch.group(2) ?? '';
+      }
+    }
+
+    final normalizedProto = proto.startsWith('tcp') ? 'tcp' : 'udp';
+    final key = '$normalizedProto|$address|$port';
+    if (!seen.add(key)) continue;
+
+    ports.add(
+      RemoteListeningPort(
+        protocol: normalizedProto,
+        address: address,
+        port: port,
+        processName: processName,
+        pid: pid,
+      ),
+    );
+  }
+
+  ports.sort((a, b) {
+    final byPort = a.port.compareTo(b.port);
+    if (byPort != 0) return byPort;
+    return a.protocol.compareTo(b.protocol);
+  });
+  return ports;
+}
+
+(String, int)? _splitHostPort(String endpoint) {
+  final idx = endpoint.lastIndexOf(':');
+  if (idx <= 0 || idx >= endpoint.length - 1) return null;
+  final port = int.tryParse(endpoint.substring(idx + 1));
+  if (port == null || port <= 0 || port > 65535) return null;
+  var host = endpoint.substring(0, idx).trim();
+  if (host.startsWith('[') && host.endsWith(']') && host.length > 2) {
+    host = host.substring(1, host.length - 1);
+  }
+  return (host, port);
+}

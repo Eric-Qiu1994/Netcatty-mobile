@@ -2,6 +2,8 @@ enum SyncProviderType { webdav, githubGist, s3 }
 
 const minTerminalFontSize = 6.0;
 const maxTerminalFontSize = 24.0;
+const minUiFontSize = 10.0;
+const maxUiFontSize = 22.0;
 const defaultAiModel = 'gpt-4.1-mini';
 const maxAiChatHistoryMessages = 30;
 const defaultAiReasoningEffort = 'default';
@@ -56,7 +58,10 @@ class AppSettings {
     this.uiThemeId = 'tokyo-night',
     this.serverViewMode = 'grid',
     this.terminalFontSize = 14,
+    this.snippetsFontSize = 14,
+    this.settingsFontSize = 14,
     this.terminalSecureKeyboard = false,
+    this.confirmBeforeMultiLinePaste = true,
     this.sftpSyntaxHighlight = true,
     this.customBackgroundEnabled = false,
     this.customBackgroundPath = '',
@@ -111,7 +116,14 @@ class AppSettings {
       terminalFontSize: ((json['terminalFontSize'] as num?)?.toDouble() ?? 14)
           .clamp(minTerminalFontSize, maxTerminalFontSize)
           .toDouble(),
+      snippetsFontSize: ((json['snippetsFontSize'] as num?)?.toDouble() ?? 14)
+          .clamp(minUiFontSize, maxUiFontSize)
+          .toDouble(),
+      settingsFontSize: ((json['settingsFontSize'] as num?)?.toDouble() ?? 14)
+          .clamp(minUiFontSize, maxUiFontSize)
+          .toDouble(),
       terminalSecureKeyboard: json['terminalSecureKeyboard'] == true,
+      confirmBeforeMultiLinePaste: json['confirmBeforeMultiLinePaste'] != false,
       sftpSyntaxHighlight: json['sftpSyntaxHighlight'] != false,
       customBackgroundEnabled: json['customBackgroundEnabled'] == true,
       customBackgroundPath: json['customBackgroundPath']?.toString() ?? '',
@@ -144,7 +156,10 @@ class AppSettings {
   final String uiThemeId;
   final String serverViewMode;
   final double terminalFontSize;
+  final double snippetsFontSize;
+  final double settingsFontSize;
   final bool terminalSecureKeyboard;
+  final bool confirmBeforeMultiLinePaste;
   final bool sftpSyntaxHighlight;
   final bool customBackgroundEnabled;
   final String customBackgroundPath;
@@ -166,7 +181,10 @@ class AppSettings {
     String? uiThemeId,
     String? serverViewMode,
     double? terminalFontSize,
+    double? snippetsFontSize,
+    double? settingsFontSize,
     bool? terminalSecureKeyboard,
+    bool? confirmBeforeMultiLinePaste,
     bool? sftpSyntaxHighlight,
     bool? customBackgroundEnabled,
     String? customBackgroundPath,
@@ -188,8 +206,12 @@ class AppSettings {
         uiThemeId: uiThemeId ?? this.uiThemeId,
         serverViewMode: serverViewMode ?? this.serverViewMode,
         terminalFontSize: terminalFontSize ?? this.terminalFontSize,
+        snippetsFontSize: snippetsFontSize ?? this.snippetsFontSize,
+        settingsFontSize: settingsFontSize ?? this.settingsFontSize,
         terminalSecureKeyboard:
             terminalSecureKeyboard ?? this.terminalSecureKeyboard,
+        confirmBeforeMultiLinePaste:
+            confirmBeforeMultiLinePaste ?? this.confirmBeforeMultiLinePaste,
         sftpSyntaxHighlight: sftpSyntaxHighlight ?? this.sftpSyntaxHighlight,
         customBackgroundEnabled:
             customBackgroundEnabled ?? this.customBackgroundEnabled,
@@ -217,7 +239,10 @@ class AppSettings {
         'uiThemeId': uiThemeId,
         'serverViewMode': serverViewMode,
         'terminalFontSize': terminalFontSize,
+        'snippetsFontSize': snippetsFontSize,
+        'settingsFontSize': settingsFontSize,
         'terminalSecureKeyboard': terminalSecureKeyboard,
+        'confirmBeforeMultiLinePaste': confirmBeforeMultiLinePaste,
         'sftpSyntaxHighlight': sftpSyntaxHighlight,
         'customBackgroundEnabled': customBackgroundEnabled,
         'customBackgroundPath': customBackgroundPath,
@@ -237,7 +262,9 @@ class AppSettings {
       };
 
   static String _serverViewMode(String? value) =>
-      const {'grid', 'list', 'tree'}.contains(value) ? value! : 'grid';
+      const {'grid', 'compactGrid', 'list', 'tree'}.contains(value)
+          ? value!
+          : 'grid';
 
   static String _customBackgroundAlignment(String? value) =>
       supportedCustomBackgroundAlignments.contains(value) ? value! : 'center';

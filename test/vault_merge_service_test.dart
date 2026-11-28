@@ -254,4 +254,50 @@ void main() {
     expect(applied['knownHosts'], local.toJson()['knownHosts']);
     expect((applied['hosts'] as List).single['lastConnectedAt'], 100);
   });
+
+  test('preserves occupied groups and groupConfigs during smart merge (#4344)',
+      () {
+    final local = VaultData.fromJson({
+      'hosts': [
+        {
+          ...host('h1', 'Prod Server').toJson(),
+          'group': 'Prod/DB',
+        },
+      ],
+      'keys': const [],
+      'snippets': const [],
+      'customGroups': ['Prod', 'Prod/DB'],
+      'groupConfigs': [
+        {'path': 'Prod', 'username': 'ops'},
+        {'path': 'Prod/DB', 'port': 2222},
+      ],
+    });
+    final remote = VaultData.fromJson({
+      'hosts': const [],
+      'keys': const [],
+      'snippets': const [],
+      'customGroups': const [],
+      'groupConfigs': const [],
+      'syncMeta': {
+        'schemaVersion': 1,
+        'deletions': [
+          {'entityType': 'customGroups', 'id': 'Prod', 'deletedAt': 200},
+          {'entityType': 'customGroups', 'id': 'Prod/DB', 'deletedAt': 200},
+          {'entityType': 'groupConfigs', 'id': 'Prod', 'deletedAt': 200},
+          {'entityType': 'groupConfigs', 'id': 'Prod/DB', 'deletedAt': 200},
+        ],
+      },
+    });
+
+    final merged = mergeVaults(local: local, remote: remote);
+
+    expect(merged.hosts.map((h) => h.id), ['h1']);
+    expect(merged.customGroups, containsAll(['Prod', 'Prod/DB']));
+    final mergedConfigs =
+        (merged.extras['groupConfigs'] as List).cast<Map<String, dynamic>>();
+    expect(
+      mergedConfigs.map((c) => c['path']),
+      containsAll(['Prod', 'Prod/DB']),
+    );
+  });
 }
