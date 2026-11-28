@@ -282,6 +282,8 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
                                     fontSize: settings.terminalFontSize,
                                     secureKeyboard:
                                         settings.terminalSecureKeyboard,
+                                    tapToShowKeyboard:
+                                        settings.terminalTapToShowKeyboard,
                                     pictureInPicture: pictureInPicture,
                                     transparentBackground:
                                         customBackground && !pictureInPicture,
@@ -297,6 +299,8 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
                                       fontSize: settings.terminalFontSize,
                                       secureKeyboard:
                                           settings.terminalSecureKeyboard,
+                                      tapToShowKeyboard:
+                                          settings.terminalTapToShowKeyboard,
                                       pictureInPicture: false,
                                       transparentBackground: customBackground,
                                     ),
@@ -310,6 +314,8 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
                                       fontSize: settings.terminalFontSize,
                                       secureKeyboard:
                                           settings.terminalSecureKeyboard,
+                                      tapToShowKeyboard:
+                                          settings.terminalTapToShowKeyboard,
                                       pictureInPicture: false,
                                       transparentBackground: customBackground,
                                     ),

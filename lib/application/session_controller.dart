@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
 import '../domain/models/host.dart';
+import '../infrastructure/ssh/ssh_identity.dart';
 import '../infrastructure/ssh/ssh_service.dart';
 import '../infrastructure/ssh/server_monitor_service.dart';
 import 'vault_controller.dart';
@@ -124,6 +125,7 @@ class SessionController extends StateNotifier<SessionState> {
     HostProfile host,
     HostKeyVerifier verifyHostKey, {
     KeyboardInteractiveHandler? keyboardInteractive,
+    KeyPassphraseHandler? onPassphraseRequest,
   }) async {
     final sessionId = const Uuid().v4();
     final pending = PendingTerminalConnection(id: sessionId, host: host);
@@ -151,6 +153,8 @@ class SessionController extends StateNotifier<SessionState> {
         proxyProfiles: vault.proxyProfiles,
         verifyHostKey: verifyHostKey,
         keyboardInteractive: keyboardInteractive,
+        onPassphraseRequest: onPassphraseRequest,
+        onSavePassphrase: vaultController.saveKeyPassphrase,
       );
       if (_cancelledConnectionIds.remove(sessionId)) {
         await session.close();

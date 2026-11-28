@@ -30,6 +30,19 @@ class VaultController extends StateNotifier<VaultState> {
         );
   final VaultRepository repository;
   Future<VaultData>? _activeLoad;
+  Future<void> _mutationQueue = Future<void>.value();
+
+  Future<T> _serializeMutation<T>(Future<T> Function() action) {
+    final completer = Completer<T>();
+    _mutationQueue = _mutationQueue.then((_) async {
+      try {
+        completer.complete(await action());
+      } on Object catch (error, stackTrace) {
+        completer.completeError(error, stackTrace);
+      }
+    });
+    return completer.future;
+  }
 
   Future<void> load() async {
     state = VaultState(data: state.data, loading: true);
@@ -61,55 +74,70 @@ class VaultController extends StateNotifier<VaultState> {
     state = VaultState(data: vault);
   }
 
-  Future<void> upsertHost(HostProfile host) async {
-    final vault = await ready();
-    final stamped = HostProfile({
-      ...host.data,
-      'updatedAt': DateTime.now().millisecondsSinceEpoch,
-    });
-    final hosts = [...vault.hosts];
-    final index = hosts.indexWhere((value) => value.id == stamped.id);
-    final previousGroup = index == -1 ? null : _normalizedGroup(hosts[index]);
-    if (index == -1) {
-      hosts.add(stamped);
-    } else {
-      hosts[index] = stamped;
-    }
-    await replace(
-      vault.copyWith(
-        hosts: hosts,
-        customGroups: _updatedGroups(
-          vault.customGroups,
-          hosts,
-          previousGroup: previousGroup,
-          currentGroup: _normalizedGroup(stamped),
-        ),
-      ),
-    );
-  }
-
-  Future<void> deleteHost(String id) async {
-    final vault = await ready();
-    final removedHost = vault.hosts.cast<HostProfile?>().firstWhere(
-          (value) => value?.id == id,
-          orElse: () => null,
+  Future<void> upsertHost(HostProfile host) => _serializeMutation(() async {
+        final vault = await ready();
+        final stamped = HostProfile({
+          ...host.data,
+          'updatedAt': DateTime.now().millisecondsSinceEpoch,
+        });
+        final hosts = [...vault.hosts];
+        final index = hosts.indexWhere((value) => value.id == stamped.id);
+        final previousGroup =
+            index == -1 ? null : _normalizedGroup(hosts[index]);
+        if (index == -1) {
+          hosts.add(stamped);
+        } else {
+          hosts[index] = stamped;
+        }
+        await replace(
+          vault.copyWith(
+            hosts: hosts,
+            customGroups: _updatedGroups(
+              vault.customGroups,
+              hosts,
+              previousGroup: previousGroup,
+              currentGroup: _normalizedGroup(stamped),
+            ),
+          ),
         );
-    final hosts = vault.hosts
-        .where((value) => value.id != id)
-        .map((host) => _removeJumpHostReference(host, id))
-        .toList(growable: false);
-    await replace(
-      vault.copyWith(
-        hosts: hosts,
-        customGroups: _updatedGroups(
-          vault.customGroups,
-          hosts,
-          previousGroup:
-              removedHost == null ? null : _normalizedGroup(removedHost),
-        ),
-      ),
-    );
-  }
+      });
+
+  Future<void> deleteHost(String id) => _serializeMutation(() async {
+        final vault = await ready();
+        final removedHost = vault.hosts.cast<HostProfile?>().firstWhere(
+              (value) => value?.id == id,
+              orElse: () => null,
+            );
+        final hosts = vault.hosts
+            .where((value) => value.id != id)
+            .map((host) => _removeJumpHostReference(host, id))
+            .toList(growable: false);
+        await replace(
+          vault.copyWith(
+            hosts: hosts,
+            customGroups: _updatedGroups(
+              vault.customGroups,
+              hosts,
+              previousGroup:
+                  removedHost == null ? null : _normalizedGroup(removedHost),
+            ),
+          ),
+        );
+      });
+
+  Future<void> saveKeyPassphrase(String keyId, String passphrase) =>
+      _serializeMutation(() async {
+        final vault = await ready();
+        final keys = vault.keys.map((key) {
+          if (key.id != keyId) return key;
+          return SshKeyProfile({
+            ...key.data,
+            'passphrase': passphrase,
+            'updatedAt': DateTime.now().millisecondsSinceEpoch,
+          });
+        }).toList(growable: false);
+        await replace(vault.copyWith(keys: keys));
+      });
 
   HostProfile _removeJumpHostReference(HostProfile host, String deletedId) {
     final chain = host.data['hostChain'];
@@ -194,18 +222,22 @@ class VaultController extends StateNotifier<VaultState> {
     }
   }
 
-  Future<void> markConnected(HostProfile host) async {
-    final vault = await ready();
-    final connected = host.copyWith(
-      lastConnectedAt: DateTime.now().millisecondsSinceEpoch,
-    );
-    final hosts = vault.hosts
-        .map((value) => value.id == connected.id ? connected : value)
-        .toList(growable: false);
-    final next = vault.copyWith(hosts: hosts);
-    // Connection recency is device-local telemetry in desktop Netcatty. Do
-    // not schedule a cloud write just because a terminal was opened.
-    await repository.saveVault(next, remote: true);
-    state = VaultState(data: next);
-  }
+  Future<void> markConnected(HostProfile host) => _serializeMutation(() async {
+        final vault = await ready();
+        final latest = vault.hosts.cast<HostProfile?>().firstWhere(
+              (value) => value?.id == host.id,
+              orElse: () => host,
+            )!;
+        final connected = latest.copyWith(
+          lastConnectedAt: DateTime.now().millisecondsSinceEpoch,
+        );
+        final hosts = vault.hosts
+            .map((value) => value.id == connected.id ? connected : value)
+            .toList(growable: false);
+        final next = vault.copyWith(hosts: hosts);
+        // Connection recency is device-local telemetry in desktop Netcatty. Do
+        // not schedule a cloud write just because a terminal was opened.
+        await repository.saveVault(next, remote: true);
+        state = VaultState(data: next);
+      });
 }

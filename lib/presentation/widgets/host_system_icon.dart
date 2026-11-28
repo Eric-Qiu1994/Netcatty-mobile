@@ -31,7 +31,6 @@ class HostSystemIcon extends StatelessWidget {
         decoration: BoxDecoration(
           color: color.withValues(alpha: 0.16),
           borderRadius: BorderRadius.circular(size * 0.27),
-          border: Border.all(color: color.withValues(alpha: 0.32)),
         ),
         child: SvgPicture.asset(
           'assets/distro/$distro.svg',

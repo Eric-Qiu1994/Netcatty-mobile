@@ -84,6 +84,9 @@ class CloudSyncService {
   final int maxResponseBytes;
   final String? _injectedDeviceId;
   final String? _injectedAppVersion;
+  String? _lastGistEtag;
+  String? _lastGistId;
+  _RemoteVault? _lastGistVault;
 
   void close() {
     if (_ownsClient) _client.close();
@@ -383,8 +386,20 @@ class CloudSyncService {
           ))
         : await _request(_client.get(
             Uri.parse('https://api.github.com/gists/${connection.resourceId}'),
-            headers: _githubHeaders(connection),
+            headers: {
+              ..._githubHeaders(connection),
+              if (_lastGistId == connection.resourceId &&
+                  _lastGistEtag != null &&
+                  _lastGistVault != null)
+                'if-none-match': _lastGistEtag!,
+            },
           ));
+    if (response.statusCode == 304 &&
+        connection.type == SyncProviderType.githubGist &&
+        _lastGistId == connection.resourceId &&
+        _lastGistVault != null) {
+      return _lastGistVault;
+    }
     if (response.statusCode == 404) return null;
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw StateError('云端读取失败 (${response.statusCode})');
@@ -413,12 +428,16 @@ class CloudSyncService {
         response.headers['etag'],
       );
     }
-    return _RemoteVault(
+    final remote = _RemoteVault(
       SyncedVaultFile.fromJson(
         jsonDecode(file['content'] as String) as Map<String, dynamic>,
       ),
       response.headers['etag'],
     );
+    _lastGistId = connection.resourceId;
+    _lastGistEtag = response.headers['etag'];
+    _lastGistVault = remote;
+    return remote;
   }
 
   Future<_UploadResult> _upload(

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -32,6 +33,36 @@ class NetcattyCrypto {
     bits: 256,
   );
   static final _aes = AesGcm.with256bits();
+  static final _keyCache = <String, List<int>>{};
+
+  static Future<List<int>> _deriveOrCachedKey(
+    String password,
+    Uint8List salt,
+    int kdfIterations,
+  ) async {
+    final cacheKey = '$password|${base64Encode(salt)}|$kdfIterations';
+    final cached = _keyCache[cacheKey];
+    if (cached != null) return cached;
+    final derived = await Isolate.run(() async {
+      final kdf = kdfIterations == iterations
+          ? _pbkdf2
+          : Pbkdf2(
+              macAlgorithm: Hmac.sha256(),
+              iterations: kdfIterations,
+              bits: 256,
+            );
+      final key = await kdf.deriveKeyFromPassword(
+        password: password,
+        nonce: salt,
+      );
+      return key.extractBytes();
+    });
+    if (_keyCache.length >= 8) {
+      _keyCache.remove(_keyCache.keys.first);
+    }
+    _keyCache[cacheKey] = derived;
+    return derived;
+  }
 
   static Future<SyncedVaultFile> encrypt({
     required VaultData vault,
@@ -48,25 +79,21 @@ class NetcattyCrypto {
     final iv = Uint8List.fromList(
       List<int>.generate(ivLength, (_) => random.nextInt(256)),
     );
-    final key = await _pbkdf2.deriveKeyFromPassword(
-      password: password,
-      nonce: salt,
-    );
+    final keyBytes = await _deriveOrCachedKey(password, salt, iterations);
     final convergent = vault.extras['convergentSync'];
     final isConvergentV2 = convergent is Map &&
         convergent['schemaVersion'] == 2 &&
         convergent['encoding'] == 'materialized-winner-v1';
-    // Legacy writes remain v1. When the remote already uses desktop's
-    // convergent format, the caller supplies an updated envelope and we must
-    // preserve it together with the advertised plaintext schema version.
-    final cleartext = utf8.encode(jsonEncode(vault.toJson(
-      legacySyncSnapshot: !isConvergentV2,
-    )));
-    final box = await _aes.encrypt(cleartext, secretKey: key, nonce: iv);
-    final ciphertextAndTag = Uint8List.fromList([
-      ...box.cipherText,
-      ...box.mac.bytes,
-    ]);
+    final vaultJson = vault.toJson(legacySyncSnapshot: !isConvergentV2);
+    final ciphertextAndTag = await Isolate.run(() async {
+      final cleartext = utf8.encode(jsonEncode(vaultJson));
+      final box = await _aes.encrypt(
+        cleartext,
+        secretKey: SecretKey(keyBytes),
+        nonce: iv,
+      );
+      return Uint8List.fromList([...box.cipherText, ...box.mac.bytes]);
+    });
     return SyncedVaultFile(
       meta: {
         'version': previousVersion + 1,
@@ -99,21 +126,23 @@ class NetcattyCrypto {
     if (body.length <= tagLength) {
       throw const FormatException('Encrypted payload is truncated');
     }
-    final key = await Pbkdf2(
-      macAlgorithm: Hmac.sha256(),
-      iterations: (file.meta['kdfIterations'] as num?)?.toInt() ?? iterations,
-      bits: 256,
-    ).deriveKeyFromPassword(password: password, nonce: salt);
-    final box = SecretBox(
-      body.sublist(0, body.length - tagLength),
-      nonce: iv,
-      mac: Mac(body.sublist(body.length - tagLength)),
-    );
+    final kdfIterations =
+        (file.meta['kdfIterations'] as num?)?.toInt() ?? iterations;
+    final keyBytes = await _deriveOrCachedKey(password, salt, kdfIterations);
     try {
-      final cleartext = await _aes.decrypt(box, secretKey: key);
-      return VaultData.fromJson(
-        jsonDecode(utf8.decode(cleartext)) as Map<String, dynamic>,
-      );
+      final decoded = await Isolate.run(() async {
+        final box = SecretBox(
+          body.sublist(0, body.length - tagLength),
+          nonce: iv,
+          mac: Mac(body.sublist(body.length - tagLength)),
+        );
+        final cleartext = await _aes.decrypt(
+          box,
+          secretKey: SecretKey(keyBytes),
+        );
+        return jsonDecode(utf8.decode(cleartext)) as Map<String, dynamic>;
+      });
+      return VaultData.fromJson(decoded);
     } on SecretBoxAuthenticationError {
       throw const FormatException('同步密码错误或云端文件已损坏');
     }

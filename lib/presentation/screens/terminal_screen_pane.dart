@@ -165,12 +165,14 @@ class _TerminalPane extends StatefulWidget {
     required this.session,
     required this.fontSize,
     required this.secureKeyboard,
+    this.tapToShowKeyboard = true,
     required this.pictureInPicture,
     required this.transparentBackground,
   });
   final ActiveTerminalSession session;
   final double fontSize;
   final bool secureKeyboard;
+  final bool tapToShowKeyboard;
   final bool pictureInPicture;
   final bool transparentBackground;
 
@@ -185,6 +187,8 @@ class _TerminalPaneState extends State<_TerminalPane> {
   var _terminalViewKey = GlobalKey<TerminalViewState>();
   final _terminalStackKey = GlobalKey();
   final _scrollController = ScrollController();
+  late FocusNode _terminalFocusNode;
+  double? _pinnedHistoryOffset;
   Offset? _dragPointerToAnchor;
   Timer? _pictureInPictureUpdateTimer;
   Timer? _copyHoldTimer;
@@ -195,6 +199,8 @@ class _TerminalPaneState extends State<_TerminalPane> {
   @override
   void initState() {
     super.initState();
+    _terminalFocusNode = FocusNode(canRequestFocus: widget.tapToShowKeyboard);
+    _scrollController.addListener(_trackHistoryScroll);
     _alternateScreen = widget.session.terminal.isUsingAltBuffer;
     widget.session.terminal.addListener(_onTerminalChanged);
     if (widget.pictureInPicture) {
@@ -202,9 +208,25 @@ class _TerminalPaneState extends State<_TerminalPane> {
     }
   }
 
+  void _trackHistoryScroll() {
+    if (!_scrollController.hasClients) return;
+    final pos = _scrollController.position;
+    if (pos.pixels < pos.maxScrollExtent - 24) {
+      _pinnedHistoryOffset = pos.pixels;
+    } else {
+      _pinnedHistoryOffset = null;
+    }
+  }
+
   @override
   void didUpdateWidget(covariant _TerminalPane oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.tapToShowKeyboard != widget.tapToShowKeyboard) {
+      _terminalFocusNode.canRequestFocus = widget.tapToShowKeyboard;
+      if (!widget.tapToShowKeyboard && _terminalFocusNode.hasFocus) {
+        _terminalFocusNode.unfocus();
+      }
+    }
     if (oldWidget.secureKeyboard != widget.secureKeyboard) {
       // xterm keeps the platform TextInputConnection alive while the view is
       // mounted. Recreate it so Android and iOS receive the new input type.
@@ -225,6 +247,8 @@ class _TerminalPaneState extends State<_TerminalPane> {
   @override
   void dispose() {
     widget.session.terminal.removeListener(_onTerminalChanged);
+    _scrollController.removeListener(_trackHistoryScroll);
+    _terminalFocusNode.dispose();
     _pictureInPictureUpdateTimer?.cancel();
     _copyHoldTimer?.cancel();
     _controller.dispose();
@@ -233,6 +257,16 @@ class _TerminalPaneState extends State<_TerminalPane> {
   }
 
   void _onTerminalChanged() {
+    final pinned = _pinnedHistoryOffset;
+    if (pinned != null && _scrollController.hasClients) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_scrollController.hasClients) return;
+        final pos = _scrollController.position;
+        if ((pos.pixels - pinned).abs() > 4 && pinned <= pos.maxScrollExtent) {
+          _scrollController.jumpTo(pinned);
+        }
+      });
+    }
     final alternate = widget.session.terminal.isUsingAltBuffer;
     if (alternate != _alternateScreen) {
       _copyHoldTimer?.cancel();
@@ -394,6 +428,8 @@ class _TerminalPaneState extends State<_TerminalPane> {
             widget.session.terminal,
             simulateScroll: false,
             key: _terminalViewKey,
+            focusNode: _terminalFocusNode,
+            readOnly: !widget.tapToShowKeyboard,
             controller: _controller,
             scrollController: _scrollController,
             theme: theme,
@@ -403,7 +439,7 @@ class _TerminalPaneState extends State<_TerminalPane> {
                 ? TextInputType.visiblePassword
                 : TextInputType.emailAddress,
             deleteDetection: true,
-            autofocus: !widget.pictureInPicture,
+            autofocus: widget.tapToShowKeyboard && !widget.pictureInPicture,
             padding: const EdgeInsets.all(8),
             textStyle: TerminalStyle(
                 fontSize: widget.fontSize, fontFamily: 'monospace'),

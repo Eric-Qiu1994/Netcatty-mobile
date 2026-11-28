@@ -28,10 +28,19 @@ class VaultScreen extends ConsumerStatefulWidget {
 class _VaultScreenState extends ConsumerState<VaultScreen> {
   final _search = TextEditingController();
   String? _group;
+  bool _hostDialogOpen = false;
 
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(vaultControllerProvider);
+    final connectedHostIds = ref.watch(
+      sessionControllerProvider.select(
+        (value) => value.sessions
+            .where((s) => s.connected)
+            .map((s) => s.host.id)
+            .toSet(),
+      ),
+    );
     final settings = ref.watch(settingsControllerProvider);
     final viewMode = settings.serverViewMode;
     final vault = state.data;
@@ -196,6 +205,8 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
                               itemCount: hosts.length,
                               itemBuilder: (_, index) => _HostCard(
                                 host: hosts[index],
+                                connected:
+                                    connectedHostIds.contains(hosts[index].id),
                                 onConnect: () => _showHostDetails(hosts[index]),
                                 onEdit: () => _editHost(hosts[index]),
                               ),
@@ -212,12 +223,15 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
                               itemCount: hosts.length,
                               itemBuilder: (_, index) => _CompactHostCard(
                                 host: hosts[index],
+                                connected:
+                                    connectedHostIds.contains(hosts[index].id),
                                 onConnect: () => _showHostDetails(hosts[index]),
                                 onEdit: () => _editHost(hosts[index]),
                               ),
                             ),
                           'tree' => _HostTree(
                               hosts: hosts,
+                              connectedHostIds: connectedHostIds,
                               onConnect: _showHostDetails,
                               onEdit: _editHost,
                             ),
@@ -231,6 +245,8 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
                                   const SizedBox(height: 4),
                               itemBuilder: (_, index) => _HostTile(
                                 host: hosts[index],
+                                connected:
+                                    connectedHostIds.contains(hosts[index].id),
                                 onConnect: () => _showHostDetails(hosts[index]),
                                 onEdit: () => _editHost(hosts[index]),
                               ),
@@ -260,6 +276,7 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
             host,
             _verifyHostKey,
             keyboardInteractive: _promptKeyboardInteractive,
+            onPassphraseRequest: _promptKeyPassphrase,
           );
       if (mounted) {
         ScaffoldMessenger.of(
@@ -373,7 +390,85 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
     );
   }
 
+  Future<({String passphrase, bool save})?> _promptKeyPassphrase(
+    SshKeyProfile key,
+  ) async {
+    if (!mounted) return null;
+    final controller = TextEditingController();
+    var saveToKeychain = true;
+    var obscure = true;
+    final result = await showDialog<({String passphrase, bool save})>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          icon: const Icon(Icons.vpn_key_outlined),
+          title: const LText('输入私钥口令'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              LText('私钥「${key.label}」已加密，请输入口令：'),
+              const SizedBox(height: 12),
+              TextField(
+                controller: controller,
+                obscureText: obscure,
+                autofocus: true,
+                onSubmitted: (_) => Navigator.pop(
+                  context,
+                  (passphrase: controller.text, save: saveToKeychain),
+                ),
+                decoration: LInputDecoration(
+                  labelText: '私钥口令',
+                  suffixIcon: IconButton(
+                    onPressed: () => setDialogState(() => obscure = !obscure),
+                    icon: Icon(
+                      obscure ? Icons.visibility : Icons.visibility_off,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                value: saveToKeychain,
+                onChanged: (v) =>
+                    setDialogState(() => saveToKeychain = v ?? true),
+                title: const LText('保存到钥匙串'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const LText('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(
+                context,
+                (passphrase: controller.text, save: saveToKeychain),
+              ),
+              child: const LText('确认'),
+            ),
+          ],
+        ),
+      ),
+    );
+    controller.dispose();
+    return result;
+  }
+
   Future<void> _showHostDetails(HostProfile host) async {
+    if (_hostDialogOpen) return;
+    _hostDialogOpen = true;
+    try {
+      await _showHostDetailsInner(host);
+    } finally {
+      _hostDialogOpen = false;
+    }
+  }
+
+  Future<void> _showHostDetailsInner(HostProfile host) async {
     final vault = await ref.read(vaultControllerProvider.notifier).ready();
     host = vault.hosts.firstWhere(
       (value) => value.id == host.id,
@@ -637,6 +732,16 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
   }
 
   Future<void> _editHost([HostProfile? host]) async {
+    if (_hostDialogOpen) return;
+    _hostDialogOpen = true;
+    try {
+      await _editHostInner(host);
+    } finally {
+      _hostDialogOpen = false;
+    }
+  }
+
+  Future<void> _editHostInner([HostProfile? host]) async {
     final vault = await ref.read(vaultControllerProvider.notifier).ready();
     var resolvedHost = host;
     if (host != null) {
@@ -729,11 +834,13 @@ class _VaultGroupChip extends StatelessWidget {
 class _HostTree extends StatelessWidget {
   const _HostTree({
     required this.hosts,
+    this.connectedHostIds = const {},
     required this.onConnect,
     required this.onEdit,
   });
 
   final List<HostProfile> hosts;
+  final Set<String> connectedHostIds;
   final ValueChanged<HostProfile> onConnect;
   final ValueChanged<HostProfile> onEdit;
 
@@ -793,11 +900,21 @@ class _HostTree extends StatelessWidget {
                   contentPadding: const EdgeInsets.only(left: 20, right: 6),
                   onTap: () => onConnect(host),
                   leading: HostSystemIcon(host: host, size: 28),
-                  title: LText(
-                    host.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 14),
+                  title: Row(
+                    children: [
+                      if (connectedHostIds.contains(host.id)) ...[
+                        const _ConnectedDot(),
+                        const SizedBox(width: 6),
+                      ],
+                      Expanded(
+                        child: LText(
+                          host.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 14),
+                        ),
+                      ),
+                    ],
                   ),
                   subtitle: LText(
                     '${host.username}@${host.hostname}:${host.port}',
@@ -823,10 +940,12 @@ class _HostTree extends StatelessWidget {
 class _HostCard extends StatelessWidget {
   const _HostCard({
     required this.host,
+    this.connected = false,
     required this.onConnect,
     required this.onEdit,
   });
   final HostProfile host;
+  final bool connected;
   final VoidCallback onConnect;
   final VoidCallback onEdit;
 
@@ -845,6 +964,10 @@ class _HostCard extends StatelessWidget {
                   children: [
                     HostSystemIcon(host: host, size: 40),
                     const Spacer(),
+                    if (connected) ...[
+                      const _ConnectedDot(),
+                      const SizedBox(width: 6),
+                    ],
                     if (host.pinned) const Icon(Icons.push_pin, size: 16),
                     IconButton(
                       onPressed: onEdit,
@@ -886,10 +1009,12 @@ class _HostCard extends StatelessWidget {
 class _CompactHostCard extends StatelessWidget {
   const _CompactHostCard({
     required this.host,
+    this.connected = false,
     required this.onConnect,
     required this.onEdit,
   });
   final HostProfile host;
+  final bool connected;
   final VoidCallback onConnect;
   final VoidCallback onEdit;
 
@@ -909,6 +1034,10 @@ class _CompactHostCard extends StatelessWidget {
                   children: [
                     HostSystemIcon(host: host, size: 28),
                     const Spacer(),
+                    if (connected) ...[
+                      const _ConnectedDot(),
+                      const SizedBox(width: 4),
+                    ],
                     if (host.pinned) const Icon(Icons.push_pin, size: 13),
                     InkWell(
                       borderRadius: BorderRadius.circular(12),
@@ -950,10 +1079,12 @@ class _CompactHostCard extends StatelessWidget {
 class _HostTile extends StatelessWidget {
   const _HostTile({
     required this.host,
+    this.connected = false,
     required this.onConnect,
     required this.onEdit,
   });
   final HostProfile host;
+  final bool connected;
   final VoidCallback onConnect;
   final VoidCallback onEdit;
   @override
@@ -966,11 +1097,22 @@ class _HostTile extends StatelessWidget {
               const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
           onTap: onConnect,
           leading: HostSystemIcon(host: host, size: 30),
-          title: LText(
-            host.label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+          title: Row(
+            children: [
+              if (connected) ...[
+                const _ConnectedDot(),
+                const SizedBox(width: 6),
+              ],
+              Expanded(
+                child: LText(
+                  host.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 14, fontWeight: FontWeight.w500),
+                ),
+              ),
+            ],
           ),
           subtitle: LText(
             '${host.username}@${host.hostname}:${host.port}',
@@ -988,6 +1130,20 @@ class _HostTile extends StatelessWidget {
 }
 
 enum _HostAction { connect, edit, test }
+
+class _ConnectedDot extends StatelessWidget {
+  const _ConnectedDot();
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: 8,
+        height: 8,
+        decoration: const BoxDecoration(
+          color: Colors.greenAccent,
+          shape: BoxShape.circle,
+        ),
+      );
+}
 
 class _DetailRow extends StatelessWidget {
   const _DetailRow({

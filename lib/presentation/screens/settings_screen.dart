@@ -63,6 +63,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   var settingsFontSize = 14.0;
   var sftpSyntaxHighlight = true;
   var terminalSecureKeyboard = false;
+  var terminalTapToShowKeyboard = true;
   var confirmBeforeMultiLinePaste = true;
   var customBackgroundEnabled = false;
   var customBackgroundPath = '';
@@ -145,6 +146,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     settingsFontSize = settings.settingsFontSize;
     sftpSyntaxHighlight = settings.sftpSyntaxHighlight;
     terminalSecureKeyboard = settings.terminalSecureKeyboard;
+    terminalTapToShowKeyboard = settings.terminalTapToShowKeyboard;
     confirmBeforeMultiLinePaste = settings.confirmBeforeMultiLinePaste;
     customBackgroundEnabled = settings.customBackgroundEnabled;
     customBackgroundPath = settings.customBackgroundPath;
@@ -770,6 +772,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                   await _setTerminalSecureKeyboard(value);
                                   if (context.mounted) setPageState(() {});
                                 },
+                        ),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const LText('点击终端弹出键盘'),
+                          subtitle: const LText('关闭后仅使用工具栏快捷键输入，避免误触弹出输入法'),
+                          value: terminalTapToShowKeyboard,
+                          onChanged: (value) {
+                            setState(
+                              () => terminalTapToShowKeyboard = value,
+                            );
+                            setPageState(() {});
+                          },
                         ),
                         SwitchListTile(
                           contentPadding: EdgeInsets.zero,
@@ -1626,6 +1640,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             settingsFontSize: settingsFontSize,
             sftpSyntaxHighlight: sftpSyntaxHighlight,
             terminalSecureKeyboard: terminalSecureKeyboard,
+            terminalTapToShowKeyboard: terminalTapToShowKeyboard,
             confirmBeforeMultiLinePaste: confirmBeforeMultiLinePaste,
             customBackgroundEnabled: customBackgroundEnabled,
             customBackgroundPath: customBackgroundPath,

@@ -1,8 +1,13 @@
+import 'dart:isolate';
+
 import 'package:dartssh2/dartssh2.dart';
 
 import '../../domain/models/host.dart';
 
-/// Builds the client identities for [host] from the vault [keys].
+typedef KeyPassphraseHandler = Future<({String passphrase, bool save})?>
+    Function(SshKeyProfile key);
+
+/// Builds the client identities for [host] from the vault [keys] synchronously.
 ///
 /// Returns null when the host does not reference a usable private key, so the
 /// caller can fall back to password authentication.
@@ -15,6 +20,39 @@ List<SSHKeyPair>? buildHostIdentities(
   if (identity == null || identity.privateKey.isEmpty) return null;
   return SSHKeyPair.fromPem(
       identity.privateKey, normalizedPassphrase(identity));
+}
+
+/// Builds client identities in a background isolate (#41) and prompts for a
+/// passphrase if the key is encrypted without a saved passphrase.
+Future<List<SSHKeyPair>?> buildHostIdentitiesAsync(
+  HostProfile host,
+  List<SshKeyProfile> keys, {
+  KeyPassphraseHandler? onPassphraseRequest,
+  Future<void> Function(String keyId, String passphrase)? onSavePassphrase,
+}) async {
+  final identity = keys.cast<SshKeyProfile?>().firstWhere(
+        (value) => value?.id == host.identityFileId,
+        orElse: () => null,
+      );
+  if (identity == null || identity.privateKey.isEmpty) return null;
+
+  var passphrase = normalizedPassphrase(identity);
+  if (passphrase == null &&
+      SSHKeyPair.isEncryptedPem(identity.privateKey) &&
+      onPassphraseRequest != null) {
+    final promptResult = await onPassphraseRequest(identity);
+    if (promptResult == null) {
+      throw StateError('已取消输入私钥口令');
+    }
+    passphrase = promptResult.passphrase;
+    if (promptResult.save && passphrase.isNotEmpty) {
+      await onSavePassphrase?.call(identity.id, passphrase);
+    }
+  }
+
+  final pem = identity.privateKey;
+  final usedPassphrase = passphrase;
+  return Isolate.run(() => SSHKeyPair.fromPem(pem, usedPassphrase));
 }
 
 /// Returns the key passphrase, or null when the key is not protected.

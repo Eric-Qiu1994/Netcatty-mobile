@@ -360,6 +360,13 @@ const englishTranslations = <String, String>{
   '外部客户端': 'External client',
   '输入要发送到远程桌面的文本…': 'Enter text to send to remote desktop…',
   '未找到支持 vnc:// 协议的外部客户端': 'No external client found for vnc://',
+  '点击终端弹出键盘': 'Tap terminal to show keyboard',
+  '关闭后仅使用工具栏快捷键输入，避免误触弹出输入法':
+      'When off, only toolbar keys send input so tapping avoids popping the keyboard',
+  '输入私钥口令': 'Enter key passphrase',
+  '私钥口令': 'Key passphrase',
+  '保存到钥匙串': 'Save to keychain',
+  '已取消输入私钥口令': 'Key passphrase prompt cancelled',
   '用其他应用打开 .rdp': 'Open .rdp in another app',
   '目标端口连通正常，但未检测到支持 rdp:// 的外部客户端。可导出 .rdp 文件并用 Windows App / FreeRDP 打开，或复制信息手动连接：':
       'Port is reachable, but no external client handling rdp:// was found. Export a .rdp file to open with Windows App / FreeRDP, or copy the details below:',
@@ -1096,6 +1103,8 @@ const englishReplacements = <(String, String)>[
   ('正在检测 RDP 端口连通性 ', 'Checking RDP port reachability '),
   ('RDP 端口不可达', 'RDP port unreachable'),
   ('用户名：', 'Username: '),
+  ('私钥「', 'Private key "'),
+  ('」已加密，请输入口令：', '" is encrypted. Enter passphrase:'),
   (
     ' 已在服务器上执行，返回结果如下，请读取并继续分析',
     ' executed on the server with output below; please read and continue analyzing'

@@ -61,6 +61,7 @@ class AppSettings {
     this.snippetsFontSize = 14,
     this.settingsFontSize = 14,
     this.terminalSecureKeyboard = false,
+    this.terminalTapToShowKeyboard = true,
     this.confirmBeforeMultiLinePaste = true,
     this.sftpSyntaxHighlight = true,
     this.customBackgroundEnabled = false,
@@ -123,6 +124,7 @@ class AppSettings {
           .clamp(minUiFontSize, maxUiFontSize)
           .toDouble(),
       terminalSecureKeyboard: json['terminalSecureKeyboard'] == true,
+      terminalTapToShowKeyboard: json['terminalTapToShowKeyboard'] != false,
       confirmBeforeMultiLinePaste: json['confirmBeforeMultiLinePaste'] != false,
       sftpSyntaxHighlight: json['sftpSyntaxHighlight'] != false,
       customBackgroundEnabled: json['customBackgroundEnabled'] == true,
@@ -159,6 +161,7 @@ class AppSettings {
   final double snippetsFontSize;
   final double settingsFontSize;
   final bool terminalSecureKeyboard;
+  final bool terminalTapToShowKeyboard;
   final bool confirmBeforeMultiLinePaste;
   final bool sftpSyntaxHighlight;
   final bool customBackgroundEnabled;
@@ -184,6 +187,7 @@ class AppSettings {
     double? snippetsFontSize,
     double? settingsFontSize,
     bool? terminalSecureKeyboard,
+    bool? terminalTapToShowKeyboard,
     bool? confirmBeforeMultiLinePaste,
     bool? sftpSyntaxHighlight,
     bool? customBackgroundEnabled,
@@ -210,6 +214,8 @@ class AppSettings {
         settingsFontSize: settingsFontSize ?? this.settingsFontSize,
         terminalSecureKeyboard:
             terminalSecureKeyboard ?? this.terminalSecureKeyboard,
+        terminalTapToShowKeyboard:
+            terminalTapToShowKeyboard ?? this.terminalTapToShowKeyboard,
         confirmBeforeMultiLinePaste:
             confirmBeforeMultiLinePaste ?? this.confirmBeforeMultiLinePaste,
         sftpSyntaxHighlight: sftpSyntaxHighlight ?? this.sftpSyntaxHighlight,
@@ -242,6 +248,7 @@ class AppSettings {
         'snippetsFontSize': snippetsFontSize,
         'settingsFontSize': settingsFontSize,
         'terminalSecureKeyboard': terminalSecureKeyboard,
+        'terminalTapToShowKeyboard': terminalTapToShowKeyboard,
         'confirmBeforeMultiLinePaste': confirmBeforeMultiLinePaste,
         'sftpSyntaxHighlight': sftpSyntaxHighlight,
         'customBackgroundEnabled': customBackgroundEnabled,

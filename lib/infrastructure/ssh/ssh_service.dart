@@ -174,6 +174,8 @@ class SshService {
     required List<ProxyProfile> proxyProfiles,
     required HostKeyVerifier verifyHostKey,
     KeyboardInteractiveHandler? keyboardInteractive,
+    KeyPassphraseHandler? onPassphraseRequest,
+    Future<void> Function(String keyId, String passphrase)? onSavePassphrase,
     Terminal? terminal,
   }) async {
     _pendingConnections.remove(sessionId)?.cancel();
@@ -213,12 +215,24 @@ class SshService {
           transport = activeTransport;
           pending.transport = activeTransport;
           pending.throwIfCancelled();
+          final identities = current.authMethod == HostAuthMethod.password
+              ? null
+              : await pending.waitFor<List<SSHKeyPair>?>(
+                  buildHostIdentitiesAsync(
+                    current,
+                    keys,
+                    onPassphraseRequest: onPassphraseRequest,
+                    onSavePassphrase: onSavePassphrase,
+                  ),
+                );
+          pending.throwIfCancelled();
           final client = _createClient(
             activeTransport,
             current,
             keys,
             verifyHostKey,
             keyboardInteractive,
+            preloadedIdentities: identities,
           );
           clients.add(client);
           pending.clients.add(client);
@@ -252,12 +266,12 @@ class SshService {
         output.onResize = (width, height, pixelWidth, pixelHeight) {
           session.resizeTerminal(width, height, pixelWidth, pixelHeight);
         };
-        session.stdout.listen(
-          (data) => output.write(utf8.decode(data, allowMalformed: true)),
-        );
-        session.stderr.listen(
-          (data) => output.write(utf8.decode(data, allowMalformed: true)),
-        );
+        const Utf8Decoder(allowMalformed: true)
+            .bind(session.stdout)
+            .listen(output.write);
+        const Utf8Decoder(allowMalformed: true)
+            .bind(session.stderr)
+            .listen(output.write);
         final startup = host.startupCommand;
         if (startup != null && startup.isNotEmpty) {
           session.write(Uint8List.fromList(utf8.encode('$startup\n')));
@@ -290,9 +304,10 @@ class SshService {
     HostProfile host,
     List<SshKeyProfile> keys,
     HostKeyVerifier verifyHostKey,
-    KeyboardInteractiveHandler? keyboardInteractive,
-  ) {
-    final identities = buildHostIdentities(host, keys);
+    KeyboardInteractiveHandler? keyboardInteractive, {
+    List<SSHKeyPair>? preloadedIdentities,
+  }) {
+    final identities = preloadedIdentities ?? buildHostIdentities(host, keys);
     return SSHClient(
       socket,
       username: host.username,
@@ -520,20 +535,59 @@ class SshService {
       (value) => socket.add(utf8.encode(value)),
     );
     terminal.onOutput = sink.write;
-    socket.listen((bytes) {
-      final visible = <int>[];
-      for (var i = 0; i < bytes.length; i++) {
-        if (bytes[i] == 255 && i + 2 < bytes.length) {
-          final command = bytes[i + 1];
-          final option = bytes[i + 2];
-          socket.add([255, command == 253 ? 252 : 254, option]);
-          i += 2;
-        } else {
-          visible.add(bytes[i]);
+    final visibleStream = StreamController<List<int>>();
+    const Utf8Decoder(allowMalformed: true)
+        .bind(visibleStream.stream)
+        .listen(terminal.write);
+    var iacState = 0; // 0=normal, 1=IAC, 2=IAC+cmd, 3=SB, 4=SB+IAC
+    var iacCmd = 0;
+    socket.listen(
+      (bytes) {
+        final visible = <int>[];
+        for (final byte in bytes) {
+          if (iacState == 0) {
+            if (byte == 255) {
+              iacState = 1;
+            } else {
+              visible.add(byte);
+            }
+          } else if (iacState == 1) {
+            if (byte == 255) {
+              visible.add(255);
+              iacState = 0;
+            } else if (byte == 250) {
+              iacState = 3; // SB
+            } else if (byte == 251 ||
+                byte == 252 ||
+                byte == 253 ||
+                byte == 254) {
+              iacCmd = byte;
+              iacState = 2;
+            } else {
+              iacState = 0;
+            }
+          } else if (iacState == 2) {
+            // Only respond to DO (253) -> WONT (252) and WILL (251) -> DONT (254).
+            if (iacCmd == 253) {
+              socket.add([255, 252, byte]);
+            } else if (iacCmd == 251) {
+              socket.add([255, 254, byte]);
+            }
+            iacState = 0;
+          } else if (iacState == 3) {
+            if (byte == 255) iacState = 4;
+          } else if (iacState == 4) {
+            if (byte == 240) {
+              iacState = 0; // SE
+            } else if (byte != 255) {
+              iacState = 3;
+            }
+          }
         }
-      }
-      terminal.write(utf8.decode(visible, allowMalformed: true));
-    });
+        if (visible.isNotEmpty) visibleStream.add(visible);
+      },
+      onDone: visibleStream.close,
+    );
     return ActiveTerminalSession(
       id: sessionId,
       host: host,
