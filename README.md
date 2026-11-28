@@ -1,6 +1,6 @@
 # Netcatty Mobile
 
-> 这是 [kmh1145/Netcatty-mobile](https://github.com/kmh1145/Netcatty-mobile) 的 Fork，主要面向 iOS 使用，修复了上游 issue 中的若干问题并做了性能与界面优化。安装包见本仓库 [Releases](https://github.com/wxte/Netcatty-mobile/releases/latest)，每个版本的改动见 [docs/releases](docs/releases)。
+> 这是 [kmh1145/Netcatty-mobile](https://github.com/kmh1145/Netcatty-mobile) 的 Fork，主要面向 Android 使用，修复了上游 issue 中的若干问题并做了性能与界面优化。安装包见本仓库 [Releases](https://github.com/wxte/Netcatty-mobile/releases/latest)，每个版本的改动见 [docs/releases](docs/releases)。
 
 ### 本 Fork 的主要改动
 
@@ -9,7 +9,6 @@
 - **终端**：可设置点击终端是否弹出键盘，翻看历史时不再跳回底部（上游 #36）；输入法联想词可正常选择、候选栏不再闪烁；中文等多字节字符不再因分包显示乱码；键盘弹出时终端不再抖动；Telnet 协商修正。
 - **保险库**：首次打开与保存主机不再卡顿；修复重复弹窗与修改被覆盖（上游 #38）；已连接主机显示状态点；系统图标去掉彩色边框。
 - **同步**：加解密移到后台线程并缓存派生密钥；Gist 使用 ETag 增量检查；修正同步文件大小判断；SSH 连接不再触发同步上传。
-- **其他**：iOS 图标去黑框；启动屏跟随系统深浅色；性能监控按需采样；CI 推送到 main 时自动发布 Release。
 
 Netcatty 的 Android / iOS 移动端实现：一个面向服务器管理、SSH 终端、SFTP 文件管理和远程运维的开源工作台。
 
@@ -31,13 +30,6 @@ Netcatty 的 Android / iOS 移动端实现：一个面向服务器管理、SSH �
 - **安全优先**：密码、私钥、同步主密码和 API Key 分别保存到 Android Keystore / iOS Keychain；云端保险库采用 PBKDF2-SHA256 与 AES-256-GCM 加密。
 - **高度可定制**：网格、列表、树形三种主机视图，浅色/深色主题库，命令片段、可排序的终端快捷键，以及支持全局/仅终端范围、不透明度和九宫格对齐的自定义背景图片。
 - **内置更新检查**：设置页自动比较当前应用版本与 GitHub 最新正式 Release，发现新版本后可直接前往下载页面。
-
-## 1.5.3
-- 同步上游 Netcatty 修复与功能：Smart Merge 保留分组、删除主机清理跳板机引用、分组默认配置继承、系统管理「端口」面板与一键本地端口转发、主机详情「测试连接」、终端多行粘贴确认与断线重连、RDP/VNC 主机添加与连接（内置 VNC 客户端 + RDP 连通性预检与 .rdp 打开）
-- 修复安卓 64 位纯 IPv4 环境下连接 IPv6 主机闪退问题
-- 重构设置界面为分组卡片布局，外观新增片段/设置页面字号调节
-- 保险库新增网格小图视图并缩小列表/树形视图尺寸
-- 修复 Catty Agent 直接执行命令并读取输出，优化软键盘弹出顺滑度
 
 ## 特色功能预览
 
