@@ -794,14 +794,49 @@ HostProfile resolveHostWithGroupDefaults(
   if (chain.isEmpty) return host;
 
   final merged = Map<String, dynamic>.from(host.data);
+  final protocolConfigKey = switch (host.protocol) {
+    HostProtocol.rdp => 'rdpConfig',
+    HostProtocol.vnc => 'vncConfig',
+    _ => null,
+  };
   for (final cfg in chain) {
+    final protoCfg = protocolConfigKey != null && cfg[protocolConfigKey] is Map
+        ? Map<String, dynamic>.from(cfg[protocolConfigKey] as Map)
+        : null;
+    final cfgUsername = (protoCfg?['username'] ?? cfg['username'])?.toString();
     if ((merged['username']?.toString().trim().isEmpty ?? true) &&
-        cfg['username'] is String &&
-        (cfg['username'] as String).trim().isNotEmpty) {
-      merged['username'] = cfg['username'];
+        cfgUsername != null &&
+        cfgUsername.trim().isNotEmpty) {
+      merged['username'] = cfgUsername;
     }
-    if (merged['port'] == null && cfg['port'] is num) {
-      merged['port'] = (cfg['port'] as num).toInt();
+    final cfgPassword = (protoCfg?['password'] ?? cfg['password'])?.toString();
+    if ((merged['password']?.toString().isEmpty ?? true) &&
+        cfgPassword != null &&
+        cfgPassword.isNotEmpty) {
+      merged['password'] = cfgPassword;
+    }
+    final cfgPort = protoCfg?['port'] ?? cfg['port'];
+    if (merged['port'] == null && cfgPort is num) {
+      merged['port'] = cfgPort.toInt();
+    }
+    if (protoCfg != null && protocolConfigKey != null) {
+      final hostProtoCfg = merged[protocolConfigKey] is Map
+          ? Map<String, dynamic>.from(merged[protocolConfigKey] as Map)
+          : <String, dynamic>{};
+      var changed = false;
+      for (final entry in protoCfg.entries) {
+        if (entry.key == 'enabled' || entry.key == 'identityId') continue;
+        final existing = hostProtoCfg[entry.key];
+        final isEmpty =
+            existing == null || (existing is String && existing.trim().isEmpty);
+        if (isEmpty && entry.value != null) {
+          hostProtoCfg[entry.key] = entry.value;
+          changed = true;
+        }
+      }
+      if (changed) {
+        merged[protocolConfigKey] = hostProtoCfg;
+      }
     }
     if ((merged['identityFileId']?.toString().isEmpty ?? true) &&
         cfg['identityFileId'] is String &&
@@ -823,6 +858,23 @@ HostProfile resolveHostWithGroupDefaults(
     }
   }
   return HostProfile(merged);
+}
+
+String buildRdpFileContent(HostProfile host) {
+  final rawHost = normalizeConnectHost(host.hostname);
+  final formattedHost = rawHost.contains(':') ? '[$rawHost]' : rawHost;
+  final rdpCfg = host.data['rdpConfig'];
+  final domain = rdpCfg is Map ? rdpCfg['domain']?.toString().trim() : null;
+  final lines = <String>[
+    'full address:s:$formattedHost:${host.port}',
+    'server port:i:${host.port}',
+    if (host.username.isNotEmpty) 'username:s:${host.username}',
+    if (domain != null && domain.isNotEmpty) 'domain:s:$domain',
+    'prompt for credentials:i:1',
+    'use redirection server name:i:1',
+    'screen mode id:i:2',
+  ];
+  return '${lines.join('\r\n')}\r\n';
 }
 
 @visibleForTesting

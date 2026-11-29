@@ -13,6 +13,7 @@ import '../../application/settings_controller.dart';
 import '../../application/vault_controller.dart';
 import '../../domain/models/host.dart';
 import '../../application/home_navigation.dart';
+import '../../infrastructure/ssh/ssh_service.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/host_editor.dart';
 import '../widgets/host_system_icon.dart';
@@ -140,9 +141,19 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
               controller: _search,
               onChanged: (_) => setState(() {}),
               decoration: LInputDecoration(
-                prefixIcon: Icon(Icons.search),
+                prefixIcon: const Icon(Icons.search),
                 hintText: '搜索主机、地址或标签',
                 isDense: true,
+                suffixIcon: _search.text.isNotEmpty
+                    ? IconButton(
+                        tooltip: localized('清除'),
+                        icon: const Icon(Icons.close, size: 18),
+                        onPressed: () {
+                          _search.clear();
+                          setState(() {});
+                        },
+                      )
+                    : null,
               ),
             ),
           ),
@@ -261,13 +272,21 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
 
   Future<void> _connect(HostProfile host) async {
     if (host.protocol == HostProtocol.vnc) {
+      final vault = await ref.read(vaultControllerProvider.notifier).ready();
+      final resolved = resolveHostWithGroupDefaults(host, vault.extras);
+      if (!mounted) return;
       await Navigator.of(context).push(
-        MaterialPageRoute<void>(builder: (_) => VncViewerScreen(host: host)),
+        MaterialPageRoute<void>(
+          builder: (_) => VncViewerScreen(host: resolved),
+        ),
       );
       return;
     }
     if (host.protocol == HostProtocol.rdp) {
-      await _connectRdp(host);
+      final vault = await ref.read(vaultControllerProvider.notifier).ready();
+      final resolved = resolveHostWithGroupDefaults(host, vault.extras);
+      if (!mounted) return;
+      await _connectRdp(resolved);
       return;
     }
     ref.read(homeTabProvider.notifier).state = 1;
@@ -373,18 +392,11 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
   }
 
   Future<void> _shareRdpFile(HostProfile host) async {
-    final rdpCfg = host.data['rdpConfig'];
-    final domain = rdpCfg is Map ? rdpCfg['domain']?.toString().trim() : null;
-    final lines = <String>[
-      'full address:s:${host.hostname}:${host.port}',
-      if (host.username.isNotEmpty) 'username:s:${host.username}',
-      if (domain != null && domain.isNotEmpty) 'domain:s:$domain',
-      'prompt for credentials:i:1',
-    ];
+    final content = buildRdpFileContent(host);
     final dir = await getTemporaryDirectory();
     final safeName = host.label.replaceAll(RegExp(r'[^\w\-.]+'), '_');
     final file = File('${dir.path}/$safeName.rdp');
-    await file.writeAsString('${lines.join('\r\n')}\r\n');
+    await file.writeAsString(content);
     await SharePlus.instance.share(
       ShareParams(files: [XFile(file.path, mimeType: 'application/x-rdp')]),
     );

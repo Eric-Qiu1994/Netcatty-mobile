@@ -55,4 +55,57 @@ void main() {
     expect(resolved.username, 'deploy');
     expect(resolved.port, 22);
   });
+
+  test('resolveHostWithGroupDefaults inherits RDP and VNC group defaults', () {
+    final rdpHost = HostProfile({
+      'id': 'h3',
+      'label': 'WinBox',
+      'hostname': '2001:db8::10',
+      'protocol': 'rdp',
+      'group': 'Desktops',
+    });
+    final vncHost = HostProfile({
+      'id': 'h4',
+      'label': 'VncBox',
+      'hostname': 'vnc.internal',
+      'protocol': 'vnc',
+      'group': 'Desktops',
+    });
+    final extras = <String, dynamic>{
+      'groupConfigs': [
+        {
+          'path': 'Desktops',
+          'rdpConfig': {
+            'enabled': true,
+            'username': 'rdp-admin',
+            'password': 'rdp-secret',
+            'domain': 'CORP',
+            'port': 3390,
+          },
+          'vncConfig': {
+            'enabled': true,
+            'username': 'vnc-user',
+            'password': 'vnc-secret',
+            'port': 5901,
+          },
+        },
+      ],
+    };
+
+    final resolvedRdp = resolveHostWithGroupDefaults(rdpHost, extras);
+    expect(resolvedRdp.username, 'rdp-admin');
+    expect(resolvedRdp.password, 'rdp-secret');
+    expect(resolvedRdp.port, 3390);
+    expect((resolvedRdp.data['rdpConfig'] as Map)['domain'], 'CORP');
+
+    final rdpFile = buildRdpFileContent(resolvedRdp);
+    expect(rdpFile, contains('full address:s:[2001:db8::10]:3390\r\n'));
+    expect(rdpFile, contains('domain:s:CORP\r\n'));
+    expect(rdpFile, contains('use redirection server name:i:1\r\n'));
+
+    final resolvedVnc = resolveHostWithGroupDefaults(vncHost, extras);
+    expect(resolvedVnc.username, 'vnc-user');
+    expect(resolvedVnc.password, 'vnc-secret');
+    expect(resolvedVnc.port, 5901);
+  });
 }
