@@ -26,6 +26,13 @@ const supportedCustomBackgroundAlignments = <String>{
   'bottomRight',
 };
 const supportedCustomBackgroundScopes = <String>{'global', 'terminal'};
+const supportedCompactnessModes = <String>{'compact', 'normal', 'comfortable'};
+
+double compactnessScale(String mode) => switch (mode) {
+      'compact' => 0.72,
+      'comfortable' => 1.28,
+      _ => 1.0,
+    };
 
 class TerminalCustomKey {
   const TerminalCustomKey({
@@ -60,6 +67,10 @@ class AppSettings {
     this.terminalFontSize = 14,
     this.snippetsFontSize = 14,
     this.settingsFontSize = 14,
+    this.syncFontSize = 14,
+    this.settingsCompactness = 'normal',
+    this.syncCompactness = 'normal',
+    this.snippetsCompactness = 'normal',
     this.terminalSecureKeyboard = false,
     this.terminalTapToShowKeyboard = true,
     this.confirmBeforeMultiLinePaste = true,
@@ -123,6 +134,14 @@ class AppSettings {
       settingsFontSize: ((json['settingsFontSize'] as num?)?.toDouble() ?? 14)
           .clamp(minUiFontSize, maxUiFontSize)
           .toDouble(),
+      syncFontSize: ((json['syncFontSize'] as num?)?.toDouble() ?? 14)
+          .clamp(minUiFontSize, maxUiFontSize)
+          .toDouble(),
+      settingsCompactness:
+          _compactnessMode(json['settingsCompactness']?.toString()),
+      syncCompactness: _compactnessMode(json['syncCompactness']?.toString()),
+      snippetsCompactness:
+          _compactnessMode(json['snippetsCompactness']?.toString()),
       terminalSecureKeyboard: json['terminalSecureKeyboard'] == true,
       terminalTapToShowKeyboard: json['terminalTapToShowKeyboard'] != false,
       confirmBeforeMultiLinePaste: json['confirmBeforeMultiLinePaste'] != false,
@@ -160,6 +179,10 @@ class AppSettings {
   final double terminalFontSize;
   final double snippetsFontSize;
   final double settingsFontSize;
+  final double syncFontSize;
+  final String settingsCompactness;
+  final String syncCompactness;
+  final String snippetsCompactness;
   final bool terminalSecureKeyboard;
   final bool terminalTapToShowKeyboard;
   final bool confirmBeforeMultiLinePaste;
@@ -186,6 +209,10 @@ class AppSettings {
     double? terminalFontSize,
     double? snippetsFontSize,
     double? settingsFontSize,
+    double? syncFontSize,
+    String? settingsCompactness,
+    String? syncCompactness,
+    String? snippetsCompactness,
     bool? terminalSecureKeyboard,
     bool? terminalTapToShowKeyboard,
     bool? confirmBeforeMultiLinePaste,
@@ -212,6 +239,10 @@ class AppSettings {
         terminalFontSize: terminalFontSize ?? this.terminalFontSize,
         snippetsFontSize: snippetsFontSize ?? this.snippetsFontSize,
         settingsFontSize: settingsFontSize ?? this.settingsFontSize,
+        syncFontSize: syncFontSize ?? this.syncFontSize,
+        settingsCompactness: settingsCompactness ?? this.settingsCompactness,
+        syncCompactness: syncCompactness ?? this.syncCompactness,
+        snippetsCompactness: snippetsCompactness ?? this.snippetsCompactness,
         terminalSecureKeyboard:
             terminalSecureKeyboard ?? this.terminalSecureKeyboard,
         terminalTapToShowKeyboard:
@@ -247,6 +278,10 @@ class AppSettings {
         'terminalFontSize': terminalFontSize,
         'snippetsFontSize': snippetsFontSize,
         'settingsFontSize': settingsFontSize,
+        'syncFontSize': syncFontSize,
+        'settingsCompactness': settingsCompactness,
+        'syncCompactness': syncCompactness,
+        'snippetsCompactness': snippetsCompactness,
         'terminalSecureKeyboard': terminalSecureKeyboard,
         'terminalTapToShowKeyboard': terminalTapToShowKeyboard,
         'confirmBeforeMultiLinePaste': confirmBeforeMultiLinePaste,
@@ -278,6 +313,9 @@ class AppSettings {
 
   static String _customBackgroundScope(String? value) =>
       supportedCustomBackgroundScopes.contains(value) ? value! : 'global';
+
+  static String _compactnessMode(String? value) =>
+      supportedCompactnessModes.contains(value) ? value! : 'normal';
 
   static String _aiReasoningEffort(String? value) =>
       supportedAiReasoningEfforts.contains(value)
@@ -389,6 +427,7 @@ class SyncConnection {
     this.oauthClientSecret,
     this.refreshToken,
     this.tokenExpiresAt,
+    this.enabled = true,
   });
 
   factory SyncConnection.fromJson(Map<String, dynamic> json) => SyncConnection(
@@ -407,6 +446,7 @@ class SyncConnection {
         allowInsecure: json['allowInsecure'] as bool? ?? false,
         oauthClientId: json['oauthClientId']?.toString(),
         tokenExpiresAt: (json['tokenExpiresAt'] as num?)?.toInt(),
+        enabled: json['enabled'] as bool? ?? true,
       );
 
   final SyncProviderType type;
@@ -425,6 +465,7 @@ class SyncConnection {
   final String? oauthClientSecret;
   final String? refreshToken;
   final int? tokenExpiresAt;
+  final bool enabled;
 
   SyncConnection copyWith({
     SyncProviderType? type,
@@ -443,6 +484,7 @@ class SyncConnection {
     String? oauthClientSecret,
     String? refreshToken,
     int? tokenExpiresAt,
+    bool? enabled,
   }) =>
       SyncConnection(
         type: type ?? this.type,
@@ -461,6 +503,7 @@ class SyncConnection {
         oauthClientSecret: oauthClientSecret ?? this.oauthClientSecret,
         refreshToken: refreshToken ?? this.refreshToken,
         tokenExpiresAt: tokenExpiresAt ?? this.tokenExpiresAt,
+        enabled: enabled ?? this.enabled,
       );
 
   Map<String, dynamic> toJson() => {
@@ -477,6 +520,7 @@ class SyncConnection {
         if (oauthClientId != null && oauthClientId!.isNotEmpty)
           'oauthClientId': oauthClientId,
         if (tokenExpiresAt != null) 'tokenExpiresAt': tokenExpiresAt,
+        'enabled': enabled,
       };
 }
 

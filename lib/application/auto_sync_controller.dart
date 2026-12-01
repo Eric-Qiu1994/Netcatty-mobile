@@ -56,9 +56,9 @@ final autoSyncControllerProvider =
   return AutoSyncController(
     localChanges: repository.localChanges,
     loadVault: vaultController.ready,
-    synchronize: service.synchronize,
+    synchronize: service.synchronizeAll,
     synchronizeConfirmed: (vault) =>
-        service.synchronize(vault, overrideShrink: true),
+        service.synchronizeAll(vault, overrideShrink: true),
     applyVault: (vault) => vaultController.replace(vault, remote: true),
   );
 });

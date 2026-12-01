@@ -51,6 +51,27 @@ const englishTranslations = <String, String>{
   r'登录 $serviceName': r'Sign in to $serviceName',
   r'$serviceName Client ID': r'$serviceName Client ID',
   r'$serviceName 登录成功': r'Signed in to $serviceName',
+  '请先在云同步设置中启用至少一个同步方式':
+      'Please enable at least one sync provider in Cloud Sync settings first',
+  r'已同步 ${enabled.length} 个云端方式': r'Synced ${enabled.length} cloud providers',
+  r'已启用 ${enabledProviders.length} 项': r'${enabledProviders.length} enabled',
+  '云同步字号': 'Cloud sync font size',
+  r'${syncFontSize.toStringAsFixed(0)} pt':
+      r'${syncFontSize.toStringAsFixed(0)} pt',
+  '设置界面紧凑度': 'Settings compactness',
+  '云同步紧凑度': 'Cloud sync compactness',
+  '命令片段紧凑度': 'Snippets compactness',
+  '紧凑': 'Compact',
+  '标准': 'Normal',
+  '宽松': 'Comfortable',
+  '启用此同步方式': 'Enable this sync provider',
+  '开启后可同时启用多个同步目标':
+      'When enabled, multiple sync providers can be active together',
+  r'登录 $serviceName 账户': r'Sign in to $serviceName',
+  '高级与手动配置（Client ID / Token）': 'Advanced & manual setup (Client ID / Token)',
+  r'请输入 $serviceName OAuth 2.0 Client ID（授权完成后将自动获取账号与同步参数）：':
+      r'Enter $serviceName OAuth 2.0 Client ID (account and sync credentials will be fetched automatically after authorization):',
+  '前往浏览器授权': 'Authorize in browser',
   '缺少可信同步基线，无法安全合并本地数据与云端 v2 保险库。请先导出本地备份，并在桌面端确认数据后重试；本次未写入云端':
       'No trusted sync baseline is available to safely merge local data with this v2 vault. Export a local backup and reconcile on desktop before retrying. Nothing was written to the cloud',
   '确认大量删除': 'Confirm bulk deletion',

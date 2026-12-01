@@ -253,4 +253,64 @@ void main() {
     final versions = await service.inspectVersions(VaultData.empty());
     expect(versions.cloudVersion, 1);
   });
+
+  test('Multi-provider storage preserves all providers and respects enabled',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final repository = await VaultRepository.open();
+    await repository.saveMasterPassword('master-pass');
+
+    await repository.saveProviderConnection(
+      const SyncConnection(
+        type: SyncProviderType.webdav,
+        endpoint: 'https://dav.example.com/netcatty',
+        username: 'alice',
+        secret: 'pw-1',
+        enabled: true,
+      ),
+      setAsActive: false,
+    );
+    await repository.saveProviderConnection(
+      const SyncConnection(
+        type: SyncProviderType.googleDrive,
+        endpoint: '',
+        secret: 'gd-token',
+        enabled: false,
+      ),
+      setAsActive: false,
+    );
+    await repository.saveProviderConnection(
+      const SyncConnection(
+        type: SyncProviderType.oneDrive,
+        endpoint: '',
+        secret: 'od-token',
+        enabled: true,
+      ),
+      setAsActive: true,
+    );
+
+    final all = await repository.loadAllSyncConnections();
+    expect(all.length, 3);
+    expect(all[SyncProviderType.webdav]?.endpoint,
+        'https://dav.example.com/netcatty');
+    expect(all[SyncProviderType.googleDrive]?.enabled, isFalse);
+    expect(all[SyncProviderType.oneDrive]?.secret, 'od-token');
+
+    final enabled = await repository.loadEnabledSyncConnections();
+    expect(
+      enabled.map((c) => c.type).toSet(),
+      {SyncProviderType.webdav, SyncProviderType.oneDrive},
+    );
+
+    final settings = AppSettings.fromJson({
+      'syncFontSize': 16,
+      'settingsCompactness': 'compact',
+      'syncCompactness': 'comfortable',
+      'snippetsCompactness': 'compact',
+    });
+    expect(settings.syncFontSize, 16);
+    expect(settings.settingsCompactness, 'compact');
+    expect(settings.syncCompactness, 'comfortable');
+    expect(settings.snippetsCompactness, 'compact');
+  });
 }

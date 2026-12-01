@@ -58,6 +58,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   final oauthRefreshToken = TextEditingController();
   final masterPassword = TextEditingController();
   var provider = SyncProviderType.webdav;
+  var providerEnabled = true;
+  Map<SyncProviderType, SyncConnection> _providerConnections = {};
   int? _tokenExpiresAt;
   var s3ForcePathStyle = true;
   var s3AllowInsecure = false;
@@ -66,6 +68,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   var terminalFontSize = 14.0;
   var snippetsFontSize = 14.0;
   var settingsFontSize = 14.0;
+  var syncFontSize = 14.0;
+  var settingsCompactness = 'normal';
+  var syncCompactness = 'normal';
+  var snippetsCompactness = 'normal';
   var sftpSyntaxHighlight = true;
   var terminalSecureKeyboard = false;
   var terminalTapToShowKeyboard = true;
@@ -132,23 +138,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Future<void> _load() async {
     final repository = ref.read(vaultRepositoryProvider);
     final sync = await repository.loadSyncConnection();
+    final allConnections = await repository.loadAllSyncConnections();
     final settings = await repository.loadSettings();
-    endpoint.text = sync?.endpoint ?? '';
-    username.text = sync?.username ?? '';
-    providerSecret.text = sync?.secret ?? '';
-    resourceId.text = sync?.resourceId ?? '';
-    s3Region.text =
-        sync?.region?.isNotEmpty == true ? sync!.region! : 'us-east-1';
-    s3Bucket.text = sync?.bucket ?? '';
-    s3AccessKeyId.text = sync?.accessKeyId ?? '';
-    s3SessionToken.text = sync?.sessionToken ?? '';
-    s3Prefix.text = sync?.prefix ?? '';
-    s3ForcePathStyle = sync?.forcePathStyle ?? true;
-    s3AllowInsecure = sync?.allowInsecure ?? false;
-    oauthClientId.text = sync?.oauthClientId ?? '';
-    oauthClientSecret.text = sync?.oauthClientSecret ?? '';
-    oauthRefreshToken.text = sync?.refreshToken ?? '';
-    _tokenExpiresAt = sync?.tokenExpiresAt;
+    final initialProvider = sync?.type ?? SyncProviderType.webdav;
+    _providerConnections = Map<SyncProviderType, SyncConnection>.from(
+      allConnections,
+    );
+    _applyConnectionToForm(
+      initialProvider,
+      sync ?? _providerConnections[initialProvider],
+    );
     masterPassword.text = await repository.readMasterPassword() ?? '';
     autoSyncEnabled = settings.autoSyncEnabled;
     themeMode = settings.themeMode;
@@ -156,6 +155,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     terminalFontSize = settings.terminalFontSize;
     snippetsFontSize = settings.snippetsFontSize;
     settingsFontSize = settings.settingsFontSize;
+    syncFontSize = settings.syncFontSize;
+    settingsCompactness = settings.settingsCompactness;
+    syncCompactness = settings.syncCompactness;
+    snippetsCompactness = settings.snippetsCompactness;
     sftpSyntaxHighlight = settings.sftpSyntaxHighlight;
     terminalSecureKeyboard = settings.terminalSecureKeyboard;
     terminalTapToShowKeyboard = settings.terminalTapToShowKeyboard;
@@ -167,23 +170,89 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     customBackgroundScope = settings.customBackgroundScope;
     _persistedBackgroundPath = settings.customBackgroundPath;
     language = settings.language;
-    _githubUser = (sync?.type == SyncProviderType.githubGist ||
-            sync?.type == SyncProviderType.googleDrive ||
-            sync?.type == SyncProviderType.oneDrive)
-        ? sync?.username
-        : null;
     if (mounted) {
-      setState(() => provider = sync?.type ?? SyncProviderType.webdav);
-      if ((sync?.type == SyncProviderType.githubGist ||
-              sync?.type == SyncProviderType.s3 ||
-              sync?.type == SyncProviderType.googleDrive ||
-              sync?.type == SyncProviderType.oneDrive) &&
-          sync?.secret?.isNotEmpty == true &&
-          masterPassword.text.isNotEmpty) {
+      setState(() => provider = initialProvider);
+      if (providerSecret.text.isNotEmpty && masterPassword.text.isNotEmpty) {
         unawaited(_refreshSyncVersions());
       }
     }
   }
+
+  void _applyConnectionToForm(
+    SyncProviderType type,
+    SyncConnection? conn,
+  ) {
+    endpoint.text = conn?.endpoint ?? '';
+    username.text = conn?.username ?? '';
+    providerSecret.text = conn?.secret ?? '';
+    resourceId.text = conn?.resourceId ?? '';
+    s3Region.text =
+        conn?.region?.isNotEmpty == true ? conn!.region! : 'us-east-1';
+    s3Bucket.text = conn?.bucket ?? '';
+    s3AccessKeyId.text = conn?.accessKeyId ?? '';
+    s3SessionToken.text = conn?.sessionToken ?? '';
+    s3Prefix.text = conn?.prefix ?? '';
+    s3ForcePathStyle = conn?.forcePathStyle ?? true;
+    s3AllowInsecure = conn?.allowInsecure ?? false;
+    oauthClientId.text = conn?.oauthClientId ?? '';
+    oauthClientSecret.text = conn?.oauthClientSecret ?? '';
+    oauthRefreshToken.text = conn?.refreshToken ?? '';
+    _tokenExpiresAt = conn?.tokenExpiresAt;
+    providerEnabled = conn?.enabled ?? true;
+    _githubUser = (type == SyncProviderType.githubGist ||
+            type == SyncProviderType.googleDrive ||
+            type == SyncProviderType.oneDrive)
+        ? conn?.username
+        : null;
+  }
+
+  SyncConnection _buildConnectionFromForm(SyncProviderType type) {
+    final isOAuthAccount = type == SyncProviderType.githubGist ||
+        type == SyncProviderType.googleDrive ||
+        type == SyncProviderType.oneDrive;
+    return SyncConnection(
+      type: type,
+      endpoint: endpoint.text.trim(),
+      username: isOAuthAccount
+          ? _githubUser
+          : type == SyncProviderType.webdav
+              ? username.text.trim()
+              : null,
+      secret: providerSecret.text,
+      resourceId: isOAuthAccount ? resourceId.text.trim() : null,
+      region: type == SyncProviderType.s3 ? s3Region.text.trim() : null,
+      bucket: type == SyncProviderType.s3 ? s3Bucket.text.trim() : null,
+      accessKeyId:
+          type == SyncProviderType.s3 ? s3AccessKeyId.text.trim() : null,
+      sessionToken:
+          type == SyncProviderType.s3 ? s3SessionToken.text.trim() : null,
+      prefix: type == SyncProviderType.s3 ? s3Prefix.text.trim() : null,
+      forcePathStyle: s3ForcePathStyle,
+      allowInsecure: s3AllowInsecure,
+      oauthClientId: (type == SyncProviderType.googleDrive ||
+              type == SyncProviderType.oneDrive)
+          ? oauthClientId.text.trim()
+          : null,
+      oauthClientSecret: type == SyncProviderType.googleDrive
+          ? oauthClientSecret.text.trim()
+          : null,
+      refreshToken: (type == SyncProviderType.googleDrive ||
+              type == SyncProviderType.oneDrive)
+          ? oauthRefreshToken.text.trim()
+          : null,
+      tokenExpiresAt: (type == SyncProviderType.googleDrive ||
+              type == SyncProviderType.oneDrive)
+          ? _tokenExpiresAt
+          : null,
+      enabled: providerEnabled,
+    );
+  }
+
+  static VisualDensity _visualDensityFor(String mode) => switch (mode) {
+        'compact' => VisualDensity.compact,
+        'comfortable' => VisualDensity.comfortable,
+        _ => VisualDensity.standard,
+      };
 
   @override
   Widget build(BuildContext context) => _buildSettings(
@@ -202,166 +271,183 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ? Brightness.dark
             : MediaQuery.platformBrightnessOf(context);
     final selectedTheme = NetcattyTheme.resolve(brightness, uiThemeId);
-    final syncLabel = switch (provider) {
-      SyncProviderType.webdav =>
-        endpoint.text.trim().isEmpty ? '未配置' : 'WebDAV',
-      SyncProviderType.githubGist =>
-        providerSecret.text.isEmpty ? '未登录' : 'GitHub',
-      SyncProviderType.s3 => s3Bucket.text.trim().isEmpty ? '未配置' : 'S3',
-      SyncProviderType.googleDrive =>
-        providerSecret.text.isEmpty ? '未登录' : 'Google Drive',
-      SyncProviderType.oneDrive =>
-        providerSecret.text.isEmpty ? '未登录' : 'OneDrive',
-    };
+    final enabledProviders = _providerConnections.values
+        .where(
+            (c) => c.enabled && VaultRepository.isSyncConnectionConfigured(c))
+        .toList();
+    final syncLabel = enabledProviders.length > 1
+        ? '已启用 ${enabledProviders.length} 项'
+        : switch (provider) {
+            SyncProviderType.webdav =>
+              endpoint.text.trim().isEmpty ? '未配置' : 'WebDAV',
+            SyncProviderType.githubGist =>
+              providerSecret.text.isEmpty ? '未登录' : 'GitHub',
+            SyncProviderType.s3 => s3Bucket.text.trim().isEmpty ? '未配置' : 'S3',
+            SyncProviderType.googleDrive =>
+              providerSecret.text.isEmpty ? '未登录' : 'Google Drive',
+            SyncProviderType.oneDrive =>
+              providerSecret.text.isEmpty ? '未登录' : 'OneDrive',
+          };
 
     const zhLabel = '简体中文';
     final media = MediaQuery.of(context);
+    final settingsScale = compactnessScale(settingsCompactness);
     return MediaQuery(
       data: media.copyWith(
         textScaler: TextScaler.linear(settingsFontSize / 14.0),
       ),
-      child: SafeArea(
-        child: Scaffold(
-          appBar: AppBar(
-            title: const LText('设置'),
-            centerTitle: true,
-          ),
-          body: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
-            children: [
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                decoration: BoxDecoration(
-                  color: colors.surfaceContainerHigh,
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 48,
-                      height: 48,
-                      decoration: BoxDecoration(
-                        color: colors.primaryContainer,
-                        borderRadius: BorderRadius.circular(14),
+      child: Theme(
+        data: Theme.of(context).copyWith(
+          visualDensity: _visualDensityFor(settingsCompactness),
+        ),
+        child: SafeArea(
+          child: Scaffold(
+            appBar: AppBar(
+              title: const LText('设置'),
+              centerTitle: true,
+            ),
+            body: ListView(
+              padding: EdgeInsets.fromLTRB(
+                16 * settingsScale,
+                8 * settingsScale,
+                16 * settingsScale,
+                28 * settingsScale,
+              ),
+              children: [
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                  decoration: BoxDecoration(
+                    color: colors.surfaceContainerHigh,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 48,
+                        height: 48,
+                        decoration: BoxDecoration(
+                          color: colors.primaryContainer,
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Icon(
+                          Icons.pets,
+                          color: colors.primary,
+                          size: 26,
+                        ),
                       ),
-                      child: Icon(
-                        Icons.pets,
-                        color: colors.primary,
-                        size: 26,
-                      ),
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Netcatty Mobile',
-                            style: Theme.of(context)
-                                .textTheme
-                                .titleMedium
-                                ?.copyWith(
-                                  fontWeight: FontWeight.w600,
-                                ),
-                          ),
-                          const SizedBox(height: 2),
-                          FutureBuilder<PackageInfo>(
-                            future: _packageInfo,
-                            builder: (context, snapshot) => LText(
-                              snapshot.hasData
-                                  ? 'v${snapshot.data!.version} · GPL-3.0-or-later'
-                                  : 'GPL-3.0-or-later',
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Netcatty Mobile',
                               style: Theme.of(context)
                                   .textTheme
-                                  .bodySmall
+                                  .titleMedium
                                   ?.copyWith(
-                                    color: colors.onSurfaceVariant,
+                                    fontWeight: FontWeight.w600,
                                   ),
                             ),
-                          ),
-                        ],
+                            const SizedBox(height: 2),
+                            FutureBuilder<PackageInfo>(
+                              future: _packageInfo,
+                              builder: (context, snapshot) => LText(
+                                snapshot.hasData
+                                    ? 'v${snapshot.data!.version} · GPL-3.0-or-later'
+                                    : 'GPL-3.0-or-later',
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .bodySmall
+                                    ?.copyWith(
+                                      color: colors.onSurfaceVariant,
+                                    ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
-                ),
-              ),
-              _sectionLabel('通用'),
-              _groupedCard([
-                _settingsTile(
-                  icon: Icons.palette_outlined,
-                  title: '外观',
-                  trailingText: selectedTheme.name,
-                  onTap: _openAppearancePage,
-                ),
-                _settingsTile(
-                  icon: Icons.terminal_outlined,
-                  title: '终端与连接',
-                  trailingText: '${terminalFontSize.toStringAsFixed(0)} pt',
-                  onTap: _openTerminalPage,
-                ),
-                _settingsTile(
-                  icon: Icons.translate_outlined,
-                  title: '语言',
-                  trailingText: language == 'en' ? 'English' : zhLabel,
-                  onTap: _selectLanguage,
-                ),
-              ]),
-              _sectionLabel('数据'),
-              _groupedCard([
-                _settingsTile(
-                  icon: Icons.cloud_outlined,
-                  title: '云同步',
-                  trailingText: syncLabel,
-                  onTap: () => _openCloudSyncPage(autoSyncState),
-                ),
-                _settingsTile(
-                  icon: Icons.vpn_key_outlined,
-                  title: 'SSH 密钥库',
-                  onTap: () => showModalBottomSheet<void>(
-                    context: context,
-                    isScrollControlled: true,
-                    useSafeArea: true,
-                    builder: (_) => const KeychainSheet(),
+                    ],
                   ),
                 ),
-                _settingsTile(
-                  icon: Icons.upload_outlined,
-                  title: '导入 Netcatty JSON',
-                  showChevron: false,
-                  onTap: _import,
-                ),
-                _settingsTile(
-                  icon: Icons.download_outlined,
-                  title: '导出保险库 JSON',
-                  subtitle: '导出包含凭据，请妥善保存',
-                  showChevron: false,
-                  onTap: _export,
-                ),
-              ]),
-              _sectionLabel('Catty Agent'),
-              _groupedCard([
-                _settingsTile(
-                  icon: Icons.auto_awesome_outlined,
-                  title: '管理多个 AI 服务商',
-                  onTap: _openAiProviders,
-                ),
-              ]),
-              _sectionLabel('安全与关于'),
-              _groupedCard([
-                const ListTile(
-                  leading: Icon(Icons.security),
-                  title: LText('系统安全存储'),
-                  subtitle: LText('Android Keystore / iOS Keychain'),
-                ),
-                const ListTile(
-                  leading: Icon(Icons.fingerprint),
-                  title: LText('服务器身份验证'),
-                  subtitle: LText('每次首次连接显示 SHA-256 主机指纹'),
-                ),
-                _updateCheckTile(),
-              ]),
-            ],
+                _sectionLabel('通用'),
+                _groupedCard([
+                  _settingsTile(
+                    icon: Icons.palette_outlined,
+                    title: '外观',
+                    trailingText: selectedTheme.name,
+                    onTap: _openAppearancePage,
+                  ),
+                  _settingsTile(
+                    icon: Icons.terminal_outlined,
+                    title: '终端与连接',
+                    trailingText: '${terminalFontSize.toStringAsFixed(0)} pt',
+                    onTap: _openTerminalPage,
+                  ),
+                  _settingsTile(
+                    icon: Icons.translate_outlined,
+                    title: '语言',
+                    trailingText: language == 'en' ? 'English' : zhLabel,
+                    onTap: _selectLanguage,
+                  ),
+                ]),
+                _sectionLabel('数据'),
+                _groupedCard([
+                  _settingsTile(
+                    icon: Icons.cloud_outlined,
+                    title: '云同步',
+                    trailingText: syncLabel,
+                    onTap: () => _openCloudSyncPage(autoSyncState),
+                  ),
+                  _settingsTile(
+                    icon: Icons.vpn_key_outlined,
+                    title: 'SSH 密钥库',
+                    onTap: () => showModalBottomSheet<void>(
+                      context: context,
+                      isScrollControlled: true,
+                      useSafeArea: true,
+                      builder: (_) => const KeychainSheet(),
+                    ),
+                  ),
+                  _settingsTile(
+                    icon: Icons.upload_outlined,
+                    title: '导入 Netcatty JSON',
+                    showChevron: false,
+                    onTap: _import,
+                  ),
+                  _settingsTile(
+                    icon: Icons.download_outlined,
+                    title: '导出保险库 JSON',
+                    subtitle: '导出包含凭据，请妥善保存',
+                    showChevron: false,
+                    onTap: _export,
+                  ),
+                ]),
+                _sectionLabel('Catty Agent'),
+                _groupedCard([
+                  _settingsTile(
+                    icon: Icons.auto_awesome_outlined,
+                    title: '管理多个 AI 服务商',
+                    onTap: _openAiProviders,
+                  ),
+                ]),
+                _sectionLabel('安全与关于'),
+                _groupedCard([
+                  const ListTile(
+                    leading: Icon(Icons.security),
+                    title: LText('系统安全存储'),
+                    subtitle: LText('Android Keystore / iOS Keychain'),
+                  ),
+                  const ListTile(
+                    leading: Icon(Icons.fingerprint),
+                    title: LText('服务器身份验证'),
+                    subtitle: LText('每次首次连接显示 SHA-256 主机指纹'),
+                  ),
+                  _updateCheckTile(),
+                ]),
+              ],
+            ),
           ),
         ),
       ),
@@ -726,6 +812,52 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                   '${settingsFontSize.toStringAsFixed(0)} pt'),
                             ],
                           ),
+                          Row(
+                            children: [
+                              const LText('云同步字号'),
+                              Expanded(
+                                child: Slider(
+                                  value: syncFontSize,
+                                  min: minUiFontSize,
+                                  max: maxUiFontSize,
+                                  divisions: 12,
+                                  label: syncFontSize.toStringAsFixed(0),
+                                  onChanged: (value) {
+                                    setState(() => syncFontSize = value);
+                                    setPageState(() {});
+                                  },
+                                ),
+                              ),
+                              LText('${syncFontSize.toStringAsFixed(0)} pt'),
+                            ],
+                          ),
+                          const Divider(height: 20),
+                          _compactnessPicker(
+                            label: '设置界面紧凑度',
+                            value: settingsCompactness,
+                            onChanged: (value) {
+                              setState(() => settingsCompactness = value);
+                              setPageState(() {});
+                            },
+                          ),
+                          const SizedBox(height: 10),
+                          _compactnessPicker(
+                            label: '云同步紧凑度',
+                            value: syncCompactness,
+                            onChanged: (value) {
+                              setState(() => syncCompactness = value);
+                              setPageState(() {});
+                            },
+                          ),
+                          const SizedBox(height: 10),
+                          _compactnessPicker(
+                            label: '命令片段紧凑度',
+                            value: snippetsCompactness,
+                            onChanged: (value) {
+                              setState(() => snippetsCompactness = value);
+                              setPageState(() {});
+                            },
+                          ),
                           const SizedBox(height: 12),
                           SizedBox(
                             width: double.infinity,
@@ -854,293 +986,326 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         builder: (context) => Consumer(
           builder: (context, ref, _) {
             final autoSyncState = ref.watch(autoSyncControllerProvider);
-            return StatefulBuilder(
-              builder: (context, setPageState) => Scaffold(
-                appBar: AppBar(title: const LText('云同步')),
-                body: ListView(
-                  padding: const EdgeInsets.all(16),
-                  children: [
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: Column(
-                          children: [
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
+            final syncScale = compactnessScale(syncCompactness);
+            final media = MediaQuery.of(context);
+            return MediaQuery(
+              data: media.copyWith(
+                textScaler: TextScaler.linear(syncFontSize / 14.0),
+              ),
+              child: Theme(
+                data: Theme.of(context).copyWith(
+                  visualDensity: _visualDensityFor(syncCompactness),
+                ),
+                child: StatefulBuilder(
+                  builder: (context, setPageState) => Scaffold(
+                    appBar: AppBar(title: const LText('云同步')),
+                    body: ListView(
+                      padding: EdgeInsets.all(16 * syncScale),
+                      children: [
+                        Card(
+                          child: Padding(
+                            padding: EdgeInsets.all(14 * syncScale),
+                            child: Column(
                               children: [
-                                for (final item in const [
-                                  (
-                                    SyncProviderType.webdav,
-                                    'WebDAV',
-                                    Icons.cloud_outlined,
+                                SingleChildScrollView(
+                                  scrollDirection: Axis.horizontal,
+                                  child: Row(
+                                    children: [
+                                      for (final item in const [
+                                        (
+                                          SyncProviderType.webdav,
+                                          'WebDAV',
+                                          Icons.cloud_outlined,
+                                        ),
+                                        (
+                                          SyncProviderType.githubGist,
+                                          'GitHub',
+                                          Icons.code,
+                                        ),
+                                        (
+                                          SyncProviderType.s3,
+                                          'S3',
+                                          Icons.storage_outlined,
+                                        ),
+                                        (
+                                          SyncProviderType.googleDrive,
+                                          'Google Drive',
+                                          Icons.add_to_drive_outlined,
+                                        ),
+                                        (
+                                          SyncProviderType.oneDrive,
+                                          'OneDrive',
+                                          Icons.cloud_queue_outlined,
+                                        ),
+                                      ]) ...[
+                                        ChoiceChip(
+                                          avatar: Icon(item.$3, size: 18),
+                                          label: LText(item.$2),
+                                          selected: provider == item.$1,
+                                          onSelected: (_) async {
+                                            await _switchSyncProvider(item.$1);
+                                            if (context.mounted) {
+                                              setPageState(() {});
+                                            }
+                                          },
+                                        ),
+                                        const SizedBox(width: 8),
+                                      ],
+                                    ],
                                   ),
-                                  (
-                                    SyncProviderType.githubGist,
-                                    'GitHub',
-                                    Icons.code,
+                                ),
+                                const SizedBox(height: 8),
+                                SwitchListTile(
+                                  contentPadding: EdgeInsets.zero,
+                                  title: const LText('启用此同步方式'),
+                                  subtitle: const LText('开启后可同时启用多个同步目标'),
+                                  value: providerEnabled,
+                                  onChanged: (value) async {
+                                    setState(() => providerEnabled = value);
+                                    setPageState(() {});
+                                    await _saveSync(silent: true);
+                                  },
+                                ),
+                                const SizedBox(height: 8),
+                                if (provider == SyncProviderType.webdav) ...[
+                                  TextField(
+                                    controller: endpoint,
+                                    keyboardType: TextInputType.url,
+                                    decoration: LInputDecoration(
+                                      labelText: 'WebDAV 地址',
+                                      hintText:
+                                          'https://dav.example.com/netcatty',
+                                    ),
                                   ),
-                                  (
-                                    SyncProviderType.s3,
-                                    'S3',
-                                    Icons.storage_outlined,
+                                  const SizedBox(height: 10),
+                                  TextField(
+                                    controller: username,
+                                    decoration:
+                                        LInputDecoration(labelText: '用户名'),
                                   ),
-                                  (
-                                    SyncProviderType.googleDrive,
-                                    'Google Drive',
-                                    Icons.add_to_drive_outlined,
+                                  const SizedBox(height: 10),
+                                  TextField(
+                                    controller: providerSecret,
+                                    obscureText: true,
+                                    decoration: LInputDecoration(
+                                      labelText: '密码 / 应用密码',
+                                    ),
                                   ),
-                                  (
-                                    SyncProviderType.oneDrive,
-                                    'OneDrive',
-                                    Icons.cloud_queue_outlined,
+                                ] else if (provider == SyncProviderType.s3) ...[
+                                  TextField(
+                                    controller: endpoint,
+                                    keyboardType: TextInputType.url,
+                                    decoration: LInputDecoration(
+                                      labelText: 'S3 Endpoint',
+                                      hintText: 'https://s3.example.com',
+                                    ),
                                   ),
-                                ])
-                                  ChoiceChip(
-                                    avatar: Icon(item.$3, size: 18),
-                                    label: LText(item.$2),
-                                    selected: provider == item.$1,
-                                    onSelected: (_) {
-                                      setState(() {
-                                        provider = item.$1;
-                                        _syncVersions = null;
-                                        _syncVersionsError = null;
-                                      });
+                                  const SizedBox(height: 10),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: TextField(
+                                          controller: s3Region,
+                                          decoration: LInputDecoration(
+                                            labelText: 'Region',
+                                            hintText: 'us-east-1',
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: TextField(
+                                          controller: s3Bucket,
+                                          decoration: LInputDecoration(
+                                            labelText: 'Bucket',
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 10),
+                                  TextField(
+                                    controller: s3AccessKeyId,
+                                    decoration: LInputDecoration(
+                                      labelText: 'Access Key ID',
+                                    ),
+                                  ),
+                                  const SizedBox(height: 10),
+                                  TextField(
+                                    controller: providerSecret,
+                                    obscureText: true,
+                                    onChanged: (_) => setPageState(() {}),
+                                    decoration: LInputDecoration(
+                                      labelText: 'Secret Access Key',
+                                    ),
+                                  ),
+                                  const SizedBox(height: 10),
+                                  TextField(
+                                    controller: s3SessionToken,
+                                    obscureText: true,
+                                    decoration: LInputDecoration(
+                                      labelText: 'Session Token（可选）',
+                                    ),
+                                  ),
+                                  const SizedBox(height: 10),
+                                  TextField(
+                                    controller: s3Prefix,
+                                    decoration: LInputDecoration(
+                                      labelText: '对象前缀（可选）',
+                                      hintText: 'netcatty/mobile',
+                                    ),
+                                  ),
+                                  SwitchListTile(
+                                    contentPadding: EdgeInsets.zero,
+                                    title: const LText('使用路径式访问'),
+                                    subtitle:
+                                        const LText('兼容 MinIO 等自建 S3，默认开启'),
+                                    value: s3ForcePathStyle,
+                                    onChanged: (value) {
+                                      setState(() => s3ForcePathStyle = value);
                                       setPageState(() {});
                                     },
                                   ),
-                              ],
-                            ),
-                            const SizedBox(height: 14),
-                            if (provider == SyncProviderType.webdav) ...[
-                              TextField(
-                                controller: endpoint,
-                                keyboardType: TextInputType.url,
-                                decoration: LInputDecoration(
-                                  labelText: 'WebDAV 地址',
-                                  hintText: 'https://dav.example.com/netcatty',
-                                ),
-                              ),
-                              const SizedBox(height: 10),
-                              TextField(
-                                controller: username,
-                                decoration: LInputDecoration(labelText: '用户名'),
-                              ),
-                              const SizedBox(height: 10),
-                              TextField(
-                                controller: providerSecret,
-                                obscureText: true,
-                                decoration: LInputDecoration(
-                                  labelText: '密码 / 应用密码',
-                                ),
-                              ),
-                            ] else if (provider == SyncProviderType.s3) ...[
-                              TextField(
-                                controller: endpoint,
-                                keyboardType: TextInputType.url,
-                                decoration: LInputDecoration(
-                                  labelText: 'S3 Endpoint',
-                                  hintText: 'https://s3.example.com',
-                                ),
-                              ),
-                              const SizedBox(height: 10),
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: TextField(
-                                      controller: s3Region,
-                                      decoration: LInputDecoration(
-                                        labelText: 'Region',
-                                        hintText: 'us-east-1',
+                                  SwitchListTile(
+                                    contentPadding: EdgeInsets.zero,
+                                    title: const LText('允许不安全连接'),
+                                    subtitle: const LText(
+                                      '仅用于 HTTP 或自签名 HTTPS，存在安全风险',
+                                    ),
+                                    value: s3AllowInsecure,
+                                    onChanged: (value) {
+                                      setState(() => s3AllowInsecure = value);
+                                      setPageState(() {});
+                                    },
+                                  ),
+                                  SizedBox(
+                                    width: double.infinity,
+                                    child: OutlinedButton.icon(
+                                      onPressed:
+                                          _busy ? null : _testS3Connection,
+                                      icon: const Icon(
+                                        Icons.wifi_tethering_outlined,
                                       ),
+                                      label: const LText('测试 S3 连接'),
                                     ),
                                   ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: TextField(
-                                      controller: s3Bucket,
-                                      decoration: LInputDecoration(
-                                        labelText: 'Bucket',
+                                  const SizedBox(height: 10),
+                                  _syncVersionsCard(),
+                                ] else if (provider ==
+                                        SyncProviderType.googleDrive ||
+                                    provider == SyncProviderType.oneDrive) ...[
+                                  _buildOAuthCloudSection(
+                                    isGoogle: provider ==
+                                        SyncProviderType.googleDrive,
+                                    setPageState: setPageState,
+                                  ),
+                                ] else ...[
+                                  ListTile(
+                                    contentPadding: EdgeInsets.zero,
+                                    leading: CircleAvatar(
+                                      child: Icon(
+                                        providerSecret.text.isEmpty
+                                            ? Icons.login
+                                            : Icons.check,
                                       ),
                                     ),
+                                    title: LText(
+                                      providerSecret.text.isEmpty
+                                          ? '尚未登录 GitHub'
+                                          : '已连接 GitHub',
+                                    ),
+                                    subtitle: LText(
+                                      _githubUser == null
+                                          ? '登录后自动查找或创建 Netcatty Gist'
+                                          : '@$_githubUser · 自动同步私有 Gist',
+                                    ),
+                                  ),
+                                  SizedBox(
+                                    width: double.infinity,
+                                    child: providerSecret.text.isEmpty
+                                        ? FilledButton.icon(
+                                            onPressed:
+                                                _busy ? null : _connectGitHub,
+                                            icon: const Icon(Icons.login),
+                                            label: const LText('登录 GitHub'),
+                                          )
+                                        : OutlinedButton.icon(
+                                            onPressed:
+                                                _busy ? null : _logoutGitHub,
+                                            icon: const Icon(Icons.logout),
+                                            label: const LText('退出 GitHub'),
+                                          ),
+                                  ),
+                                  const SizedBox(height: 10),
+                                  _syncVersionsCard(),
+                                  GitHubManualConfig(
+                                    resourceId: resourceId,
+                                    secret: providerSecret,
+                                    onSecretChanged: (_) => setPageState(() {}),
                                   ),
                                 ],
-                              ),
-                              const SizedBox(height: 10),
-                              TextField(
-                                controller: s3AccessKeyId,
-                                decoration: LInputDecoration(
-                                  labelText: 'Access Key ID',
-                                ),
-                              ),
-                              const SizedBox(height: 10),
-                              TextField(
-                                controller: providerSecret,
-                                obscureText: true,
-                                onChanged: (_) => setPageState(() {}),
-                                decoration: LInputDecoration(
-                                  labelText: 'Secret Access Key',
-                                ),
-                              ),
-                              const SizedBox(height: 10),
-                              TextField(
-                                controller: s3SessionToken,
-                                obscureText: true,
-                                decoration: LInputDecoration(
-                                  labelText: 'Session Token（可选）',
-                                ),
-                              ),
-                              const SizedBox(height: 10),
-                              TextField(
-                                controller: s3Prefix,
-                                decoration: LInputDecoration(
-                                  labelText: '对象前缀（可选）',
-                                  hintText: 'netcatty/mobile',
-                                ),
-                              ),
-                              SwitchListTile(
-                                contentPadding: EdgeInsets.zero,
-                                title: const LText('使用路径式访问'),
-                                subtitle: const LText('兼容 MinIO 等自建 S3，默认开启'),
-                                value: s3ForcePathStyle,
-                                onChanged: (value) {
-                                  setState(() => s3ForcePathStyle = value);
-                                  setPageState(() {});
-                                },
-                              ),
-                              SwitchListTile(
-                                contentPadding: EdgeInsets.zero,
-                                title: const LText('允许不安全连接'),
-                                subtitle: const LText(
-                                  '仅用于 HTTP 或自签名 HTTPS，存在安全风险',
-                                ),
-                                value: s3AllowInsecure,
-                                onChanged: (value) {
-                                  setState(() => s3AllowInsecure = value);
-                                  setPageState(() {});
-                                },
-                              ),
-                              SizedBox(
-                                width: double.infinity,
-                                child: OutlinedButton.icon(
-                                  onPressed: _busy ? null : _testS3Connection,
-                                  icon: const Icon(
-                                    Icons.wifi_tethering_outlined,
-                                  ),
-                                  label: const LText('测试 S3 连接'),
-                                ),
-                              ),
-                              const SizedBox(height: 10),
-                              _syncVersionsCard(),
-                            ] else if (provider ==
-                                    SyncProviderType.googleDrive ||
-                                provider == SyncProviderType.oneDrive) ...[
-                              _buildOAuthCloudSection(
-                                isGoogle:
-                                    provider == SyncProviderType.googleDrive,
-                                setPageState: setPageState,
-                              ),
-                            ] else ...[
-                              ListTile(
-                                contentPadding: EdgeInsets.zero,
-                                leading: CircleAvatar(
-                                  child: Icon(
-                                    providerSecret.text.isEmpty
-                                        ? Icons.login
-                                        : Icons.check,
+                                const SizedBox(height: 10),
+                                TextField(
+                                  controller: masterPassword,
+                                  obscureText: true,
+                                  decoration: LInputDecoration(
+                                    labelText: 'Netcatty 同步主密码',
                                   ),
                                 ),
-                                title: LText(
-                                  providerSecret.text.isEmpty
-                                      ? '尚未登录 GitHub'
-                                      : '已连接 GitHub',
+                                const SizedBox(height: 6),
+                                SwitchListTile(
+                                  key: const ValueKey('cloud-auto-sync'),
+                                  contentPadding: EdgeInsets.zero,
+                                  secondary: autoSyncState.syncing
+                                      ? const SizedBox.square(
+                                          dimension: 24,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2.5,
+                                          ),
+                                        )
+                                      : const Icon(Icons.sync_outlined),
+                                  title: const LText('自动同步'),
+                                  subtitle:
+                                      LText(_autoSyncStatus(autoSyncState)),
+                                  value: autoSyncEnabled,
+                                  onChanged: _busy || _savingAutoSync
+                                      ? null
+                                      : (value) async {
+                                          await _setAutoSync(value);
+                                          if (context.mounted) {
+                                            setPageState(() {});
+                                          }
+                                        },
                                 ),
-                                subtitle: LText(
-                                  _githubUser == null
-                                      ? '登录后自动查找或创建 Netcatty Gist'
-                                      : '@$_githubUser · 自动同步私有 Gist',
+                                const SizedBox(height: 14),
+                                SizedBox(
+                                  width: double.infinity,
+                                  child: FilledButton.icon(
+                                    key: const ValueKey('cloud-sync-now'),
+                                    onPressed: _busy
+                                        ? null
+                                        : () async {
+                                            await _sync();
+                                            if (context.mounted) {
+                                              setPageState(() {});
+                                            }
+                                          },
+                                    icon: const Icon(Icons.sync_outlined),
+                                    label: const LText('立即同步'),
+                                  ),
                                 ),
-                              ),
-                              SizedBox(
-                                width: double.infinity,
-                                child: providerSecret.text.isEmpty
-                                    ? FilledButton.icon(
-                                        onPressed:
-                                            _busy ? null : _connectGitHub,
-                                        icon: const Icon(Icons.login),
-                                        label: const LText('登录 GitHub'),
-                                      )
-                                    : OutlinedButton.icon(
-                                        onPressed: _busy ? null : _logoutGitHub,
-                                        icon: const Icon(Icons.logout),
-                                        label: const LText('退出 GitHub'),
-                                      ),
-                              ),
-                              const SizedBox(height: 10),
-                              _syncVersionsCard(),
-                              GitHubManualConfig(
-                                resourceId: resourceId,
-                                secret: providerSecret,
-                                onSecretChanged: (_) => setPageState(() {}),
-                              ),
-                            ],
-                            const SizedBox(height: 10),
-                            TextField(
-                              controller: masterPassword,
-                              obscureText: true,
-                              decoration: LInputDecoration(
-                                labelText: 'Netcatty 同步主密码',
-                              ),
+                                if (_busy)
+                                  const Padding(
+                                    padding: EdgeInsets.only(top: 12),
+                                    child: LinearProgressIndicator(),
+                                  ),
+                              ],
                             ),
-                            const SizedBox(height: 6),
-                            SwitchListTile(
-                              key: const ValueKey('cloud-auto-sync'),
-                              contentPadding: EdgeInsets.zero,
-                              secondary: autoSyncState.syncing
-                                  ? const SizedBox.square(
-                                      dimension: 24,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2.5,
-                                      ),
-                                    )
-                                  : const Icon(Icons.sync_outlined),
-                              title: const LText('自动同步'),
-                              subtitle: LText(_autoSyncStatus(autoSyncState)),
-                              value: autoSyncEnabled,
-                              onChanged: _busy || _savingAutoSync
-                                  ? null
-                                  : (value) async {
-                                      await _setAutoSync(value);
-                                      if (context.mounted) setPageState(() {});
-                                    },
-                            ),
-                            const SizedBox(height: 14),
-                            SizedBox(
-                              width: double.infinity,
-                              child: FilledButton.icon(
-                                key: const ValueKey('cloud-sync-now'),
-                                onPressed: _busy
-                                    ? null
-                                    : () async {
-                                        await _sync();
-                                        if (context.mounted) {
-                                          setPageState(() {});
-                                        }
-                                      },
-                                icon: const Icon(Icons.sync_outlined),
-                                label: const LText('立即同步'),
-                              ),
-                            ),
-                            if (_busy)
-                              const Padding(
-                                padding: EdgeInsets.only(top: 12),
-                                child: LinearProgressIndicator(),
-                              ),
-                          ],
+                          ),
                         ),
-                      ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
               ),
             );
@@ -1363,49 +1528,34 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     }
   }
 
-  Future<void> _saveSync() async {
-    final isOAuthAccount = provider == SyncProviderType.githubGist ||
-        provider == SyncProviderType.googleDrive ||
-        provider == SyncProviderType.oneDrive;
-    final connection = SyncConnection(
-      type: provider,
-      endpoint: endpoint.text.trim(),
-      // OAuth 用户名/邮箱仅用于展示，不参与 API 认证。
-      username: isOAuthAccount
-          ? _githubUser
-          : provider == SyncProviderType.webdav
-              ? username.text.trim()
-              : null,
-      secret: providerSecret.text,
-      resourceId: isOAuthAccount ? resourceId.text.trim() : null,
-      region: provider == SyncProviderType.s3 ? s3Region.text.trim() : null,
-      bucket: provider == SyncProviderType.s3 ? s3Bucket.text.trim() : null,
-      accessKeyId:
-          provider == SyncProviderType.s3 ? s3AccessKeyId.text.trim() : null,
-      sessionToken:
-          provider == SyncProviderType.s3 ? s3SessionToken.text.trim() : null,
-      prefix: provider == SyncProviderType.s3 ? s3Prefix.text.trim() : null,
-      forcePathStyle: s3ForcePathStyle,
-      allowInsecure: s3AllowInsecure,
-      oauthClientId: (provider == SyncProviderType.googleDrive ||
-              provider == SyncProviderType.oneDrive)
-          ? oauthClientId.text.trim()
-          : null,
-      oauthClientSecret: provider == SyncProviderType.googleDrive
-          ? oauthClientSecret.text.trim()
-          : null,
-      refreshToken: (provider == SyncProviderType.googleDrive ||
-              provider == SyncProviderType.oneDrive)
-          ? oauthRefreshToken.text.trim()
-          : null,
-      tokenExpiresAt: (provider == SyncProviderType.googleDrive ||
-              provider == SyncProviderType.oneDrive)
-          ? _tokenExpiresAt
-          : null,
-    );
+  Future<void> _switchSyncProvider(SyncProviderType nextProvider) async {
+    if (nextProvider == provider) return;
+    final currentConn = _buildConnectionFromForm(provider);
+    _providerConnections[provider] = currentConn;
     final repository = ref.read(vaultRepositoryProvider);
-    await repository.saveSyncConnection(connection);
+    await repository.saveProviderConnection(currentConn, setAsActive: false);
+    final nextConn = _providerConnections[nextProvider];
+    setState(() {
+      provider = nextProvider;
+      _applyConnectionToForm(nextProvider, nextConn);
+      _syncVersions = null;
+      _syncVersionsError = null;
+    });
+    if (nextConn != null) {
+      await repository.saveProviderConnection(nextConn, setAsActive: true);
+    }
+    if (providerSecret.text.isNotEmpty && masterPassword.text.isNotEmpty) {
+      unawaited(_refreshSyncVersions());
+    }
+  }
+
+  Future<void> _saveSync({bool silent = false}) async {
+    final connection = _buildConnectionFromForm(provider);
+    _providerConnections[provider] = connection;
+    final repository = ref.read(vaultRepositoryProvider);
+    await repository.saveProviderConnection(connection, setAsActive: true);
     await repository.saveMasterPassword(masterPassword.text);
+    if (!silent && mounted) setState(() {});
   }
 
   String _autoSyncStatus(AutoSyncState syncState) {
@@ -1582,26 +1732,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 : '登录后自动同步应用专属目录中的 netcatty-vault.json',
           ),
         ),
-        TextField(
-          controller: oauthClientId,
-          decoration: LInputDecoration(
-            labelText: '$serviceName Client ID',
-            hintText: defaultClientId.isNotEmpty
-                ? '留空将使用内置 Client ID'
-                : '填写 OAuth 2.0 Client ID',
-          ),
-        ),
-        if (isGoogle) ...[
-          const SizedBox(height: 10),
-          TextField(
-            controller: oauthClientSecret,
-            obscureText: true,
-            decoration: LInputDecoration(
-              labelText: 'Google Client Secret（可选）',
-            ),
-          ),
-        ],
-        const SizedBox(height: 10),
         SizedBox(
           width: double.infinity,
           child: !connected
@@ -1613,7 +1743,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           if (mounted) setPageState(() {});
                         },
                   icon: const Icon(Icons.login),
-                  label: LText('登录 $serviceName'),
+                  label: LText('登录 $serviceName 账户'),
                 )
               : OutlinedButton.icon(
                   onPressed: _busy
@@ -1630,8 +1760,28 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         _syncVersionsCard(),
         ExpansionTile(
           tilePadding: EdgeInsets.zero,
-          title: const LText('手动配置（Token / 文件 ID）'),
+          title: const LText('高级与手动配置（Client ID / Token）'),
           children: [
+            TextField(
+              controller: oauthClientId,
+              decoration: LInputDecoration(
+                labelText: '$serviceName Client ID',
+                hintText: defaultClientId.isNotEmpty
+                    ? '留空将使用内置 Client ID'
+                    : '填写 OAuth 2.0 Client ID',
+              ),
+            ),
+            if (isGoogle) ...[
+              const SizedBox(height: 10),
+              TextField(
+                controller: oauthClientSecret,
+                obscureText: true,
+                decoration: LInputDecoration(
+                  labelText: 'Google Client Secret（可选）',
+                ),
+              ),
+            ],
+            const SizedBox(height: 10),
             TextField(
               controller: providerSecret,
               obscureText: true,
@@ -1658,14 +1808,54 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   Future<void> _connectOAuthCloud({required bool isGoogle}) async {
     final serviceName = isGoogle ? 'Google Drive' : 'OneDrive';
+    var clientId = oauthClientId.text.trim().isNotEmpty
+        ? oauthClientId.text.trim()
+        : (isGoogle
+            ? CloudOAuthService.defaultGoogleClientId
+            : CloudOAuthService.defaultOneDriveClientId);
+    if (clientId.isEmpty) {
+      final controller = TextEditingController(text: oauthClientId.text.trim());
+      final entered = await showDialog<String>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: LText('登录 $serviceName 账户'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              LText(
+                '请输入 $serviceName OAuth 2.0 Client ID（授权完成后将自动获取账号与同步参数）：',
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: controller,
+                decoration: LInputDecoration(
+                  labelText: '$serviceName Client ID',
+                  hintText: '填写 OAuth 2.0 Client ID',
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const LText('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, controller.text.trim()),
+              child: const LText('前往浏览器授权'),
+            ),
+          ],
+        ),
+      );
+      if (entered == null || entered.isEmpty || !mounted) return;
+      oauthClientId.text = entered;
+      clientId = entered;
+    }
+
     setState(() => _busy = true);
     try {
       final auth = CloudOAuthService(client: ref.read(httpClientProvider));
-      final clientId = oauthClientId.text.trim().isNotEmpty
-          ? oauthClientId.text.trim()
-          : (isGoogle
-              ? CloudOAuthService.defaultGoogleClientId
-              : CloudOAuthService.defaultOneDriveClientId);
       final clientSecret = oauthClientSecret.text.trim().isNotEmpty
           ? oauthClientSecret.text.trim()
           : CloudOAuthService.defaultGoogleClientSecret;
@@ -1859,6 +2049,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             terminalFontSize: terminalFontSize,
             snippetsFontSize: snippetsFontSize,
             settingsFontSize: settingsFontSize,
+            syncFontSize: syncFontSize,
+            settingsCompactness: settingsCompactness,
+            syncCompactness: syncCompactness,
+            snippetsCompactness: snippetsCompactness,
             sftpSyntaxHighlight: sftpSyntaxHighlight,
             terminalSecureKeyboard: terminalSecureKeyboard,
             terminalTapToShowKeyboard: terminalTapToShowKeyboard,
@@ -1943,6 +2137,40 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       _message('导出失败：$error');
     }
   }
+
+  Widget _compactnessPicker({
+    required String label,
+    required String value,
+    required ValueChanged<String> onChanged,
+  }) =>
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          LText(label),
+          const SizedBox(height: 6),
+          SizedBox(
+            width: double.infinity,
+            child: SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(
+                  value: 'compact',
+                  label: LText('紧凑'),
+                ),
+                ButtonSegment(
+                  value: 'normal',
+                  label: LText('标准'),
+                ),
+                ButtonSegment(
+                  value: 'comfortable',
+                  label: LText('宽松'),
+                ),
+              ],
+              selected: {value},
+              onSelectionChanged: (selection) => onChanged(selection.first),
+            ),
+          ),
+        ],
+      );
 
   void _message(String value) {
     if (mounted) {

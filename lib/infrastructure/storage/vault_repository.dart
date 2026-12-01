@@ -35,6 +35,7 @@ class VaultRepository {
   static const _vaultKey = 'netcatty_mobile_vault_v1';
   static const _settingsKey = 'netcatty_mobile_settings_v1';
   static const _syncKey = 'netcatty_mobile_sync_v1';
+  static const _syncConnectionsKey = 'netcatty_mobile_sync_connections_v1';
   static const _syncVersionKey = 'netcatty_mobile_sync_version_v1';
   static const _syncReplicaKey = 'netcatty_mobile_pending_sync_v2';
   static const _masterPasswordKey = 'netcatty.mobile.sync.masterPassword';
@@ -348,21 +349,98 @@ class VaultRepository {
     );
   }
 
-  Future<void> saveSyncConnection(SyncConnection connection) async {
-    await _preferences.setString(_syncKey, jsonEncode(connection.toJson()));
-    await _writeSecret('sync.provider.secret', connection.secret);
+  Future<void> saveSyncConnection(SyncConnection connection) =>
+      saveProviderConnection(connection, setAsActive: true);
+
+  Future<void> saveProviderConnection(
+    SyncConnection connection, {
+    bool setAsActive = true,
+  }) async {
+    final prefix = 'sync.provider.${connection.type.name}';
+    final allRaw = _preferences.getString(_syncConnectionsKey);
+    final allMap = allRaw == null
+        ? <String, dynamic>{}
+        : Map<String, dynamic>.from(jsonDecode(allRaw) as Map);
+    allMap[connection.type.name] = connection.toJson();
+    await _preferences.setString(_syncConnectionsKey, jsonEncode(allMap));
+    await _writeSecret('$prefix.secret', connection.secret);
+    await _writeSecret('$prefix.sessionToken', connection.sessionToken);
+    await _writeSecret('$prefix.refreshToken', connection.refreshToken);
     await _writeSecret(
-      'sync.provider.sessionToken',
-      connection.sessionToken,
-    );
-    await _writeSecret(
-      'sync.provider.refreshToken',
-      connection.refreshToken,
-    );
-    await _writeSecret(
-      'sync.provider.oauthClientSecret',
+      '$prefix.oauthClientSecret',
       connection.oauthClientSecret,
     );
+
+    if (setAsActive) {
+      await _preferences.setString(_syncKey, jsonEncode(connection.toJson()));
+      await _writeSecret('sync.provider.secret', connection.secret);
+      await _writeSecret(
+        'sync.provider.sessionToken',
+        connection.sessionToken,
+      );
+      await _writeSecret(
+        'sync.provider.refreshToken',
+        connection.refreshToken,
+      );
+      await _writeSecret(
+        'sync.provider.oauthClientSecret',
+        connection.oauthClientSecret,
+      );
+    }
+  }
+
+  Future<Map<SyncProviderType, SyncConnection>> loadAllSyncConnections() async {
+    final result = <SyncProviderType, SyncConnection>{};
+    final allRaw = _preferences.getString(_syncConnectionsKey);
+    if (allRaw != null) {
+      try {
+        final decoded = jsonDecode(allRaw) as Map<String, dynamic>;
+        for (final entry in decoded.entries) {
+          if (entry.value is! Map) continue;
+          final conn = SyncConnection.fromJson(
+            Map<String, dynamic>.from(entry.value as Map),
+          );
+          final prefix = 'sync.provider.${conn.type.name}';
+          result[conn.type] = conn.copyWith(
+            secret: await _secureStorage.read(key: '$prefix.secret'),
+            sessionToken:
+                await _secureStorage.read(key: '$prefix.sessionToken'),
+            refreshToken:
+                await _secureStorage.read(key: '$prefix.refreshToken'),
+            oauthClientSecret:
+                await _secureStorage.read(key: '$prefix.oauthClientSecret'),
+          );
+        }
+      } on Object {
+        // Ignore malformed multi-provider cache and fall back to legacy single key.
+      }
+    }
+    final legacy = await loadSyncConnection();
+    if (legacy != null && !result.containsKey(legacy.type)) {
+      result[legacy.type] = legacy;
+    }
+    return result;
+  }
+
+  static bool isSyncConnectionConfigured(SyncConnection connection) =>
+      switch (connection.type) {
+        SyncProviderType.webdav => connection.endpoint.trim().isNotEmpty,
+        SyncProviderType.s3 => connection.endpoint.trim().isNotEmpty &&
+            (connection.bucket?.trim().isNotEmpty ?? false) &&
+            (connection.accessKeyId?.trim().isNotEmpty ?? false) &&
+            (connection.secret?.isNotEmpty ?? false),
+        SyncProviderType.githubGist => connection.secret?.isNotEmpty ?? false,
+        SyncProviderType.googleDrive ||
+        SyncProviderType.oneDrive =>
+          (connection.secret?.isNotEmpty ?? false) ||
+              (connection.refreshToken?.isNotEmpty ?? false),
+      };
+
+  Future<List<SyncConnection>> loadEnabledSyncConnections() async {
+    final all = await loadAllSyncConnections();
+    return all.values
+        .where((c) => c.enabled && isSyncConnectionConfigured(c))
+        .toList(growable: false);
   }
 
   Future<SyncVersionCheckpoint?> loadSyncVersionCheckpoint() async {

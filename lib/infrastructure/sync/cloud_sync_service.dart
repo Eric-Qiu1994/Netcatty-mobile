@@ -110,8 +110,63 @@ class CloudSyncService {
               jsonDecode(jsonEncode(local.toJson())) as Map<String, dynamic>),
           overrideShrink: overrideShrink);
 
-  Future<CloudSyncVersions> inspectVersions(VaultData local) async {
-    final setup = await _setup();
+  Future<CloudSyncResult> synchronizeAll(
+    VaultData local, {
+    bool overrideShrink = false,
+  }) async {
+    final enabled = await repository.loadEnabledSyncConnections();
+    if (enabled.isEmpty) {
+      final active = await repository.loadSyncConnection();
+      if (active != null && !active.enabled) {
+        throw StateError('请先在云同步设置中启用至少一个同步方式');
+      }
+      return synchronize(local, overrideShrink: overrideShrink);
+    }
+    if (enabled.length == 1) {
+      return _synchronize(
+        VaultData.fromJson(
+          jsonDecode(jsonEncode(local.toJson())) as Map<String, dynamic>,
+        ),
+        overrideShrink: overrideShrink,
+        explicitConnection: enabled.single,
+      );
+    }
+    var currentVault = VaultData.fromJson(
+      jsonDecode(jsonEncode(local.toJson())) as Map<String, dynamic>,
+    );
+    late CloudSyncResult lastResult;
+    final ackCallbacks = <Future<void> Function()>[];
+    for (final connection in enabled) {
+      lastResult = await _synchronize(
+        currentVault,
+        overrideShrink: overrideShrink,
+        explicitConnection: connection,
+      );
+      currentVault = lastResult.vault;
+      if (lastResult.acknowledge != null) {
+        ackCallbacks.add(lastResult.acknowledge!);
+      }
+    }
+    return CloudSyncResult(
+      vault: currentVault,
+      message: '已同步 ${enabled.length} 个云端方式',
+      versions: lastResult.versions,
+      acknowledge: ackCallbacks.isEmpty
+          ? null
+          : () async {
+              for (final cb in ackCallbacks) {
+                await cb();
+              }
+            },
+      validateBeforeApply: lastResult.validateBeforeApply,
+    );
+  }
+
+  Future<CloudSyncVersions> inspectVersions(
+    VaultData local, {
+    SyncConnection? explicitConnection,
+  }) async {
+    final setup = await _setup(explicitConnection: explicitConnection);
     final remote = await _download(setup.connection);
     return _versionsFor(
       local,
@@ -123,9 +178,12 @@ class CloudSyncService {
   Future<void> testS3Connection(SyncConnection connection) =>
       _withTimeout(S3SyncClient(client: _client).testConnection(connection));
 
-  Future<CloudSyncResult> _synchronize(VaultData local,
-      {required bool overrideShrink}) async {
-    var setup = await _setup();
+  Future<CloudSyncResult> _synchronize(
+    VaultData local, {
+    required bool overrideShrink,
+    SyncConnection? explicitConnection,
+  }) async {
+    var setup = await _setup(explicitConnection: explicitConnection);
     final base = await _loadSyncBase(setup.connection, setup.password);
     final deviceId =
         _injectedDeviceId ?? await repository.readOrCreateDeviceId();
@@ -315,8 +373,11 @@ class CloudSyncService {
     }
   }
 
-  Future<({SyncConnection connection, String password})> _setup() async {
-    var connection = await repository.loadSyncConnection();
+  Future<({SyncConnection connection, String password})> _setup({
+    SyncConnection? explicitConnection,
+  }) async {
+    var connection =
+        explicitConnection ?? await repository.loadSyncConnection();
     final password = await repository.readMasterPassword();
     if (connection == null || password == null || password.isEmpty) {
       throw StateError('请先在设置中配置云同步与同步密码');
@@ -329,7 +390,10 @@ class CloudSyncService {
         final id = await _discoverGist(connection);
         if (id != null) {
           connection = connection.copyWith(resourceId: id);
-          await repository.saveSyncConnection(connection);
+          await repository.saveProviderConnection(
+            connection,
+            setAsActive: explicitConnection == null,
+          );
         }
       }
     }
