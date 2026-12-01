@@ -72,6 +72,16 @@ const englishTranslations = <String, String>{
   r'请输入 $serviceName OAuth 2.0 Client ID（授权完成后将自动获取账号与同步参数）：':
       r'Enter $serviceName OAuth 2.0 Client ID (account and sync credentials will be fetched automatically after authorization):',
   '前往浏览器授权': 'Authorize in browser',
+  '已取消 OAuth 授权': 'OAuth authorization cancelled',
+  'Google Client Secret（桌面应用必填）':
+      'Google Client Secret (required for Desktop app)',
+  r'正在等待 $serviceName 授权': r'Waiting for $serviceName authorization',
+  '请在弹出的浏览器中完成登录并同意授权；若浏览器停留在 127.0.0.1 页面未自动返回，请复制浏览器地址栏完整链接并粘贴到下方：':
+      'Complete sign-in in the browser. If it stays on 127.0.0.1 without returning automatically, copy the full URL from the browser address bar and paste it below:',
+  '回调链接（可选）': 'Callback URL (optional)',
+  '使用回调链接完成': 'Complete with callback URL',
+  '<p>已完成授权，请返回 Netcatty Mobile。</p>':
+      '<p>Authorization complete. You can return to Netcatty Mobile.</p>',
   '缺少可信同步基线，无法安全合并本地数据与云端 v2 保险库。请先导出本地备份，并在桌面端确认数据后重试；本次未写入云端':
       'No trusted sync baseline is available to safely merge local data with this v2 vault. Export a local backup and reconcile on desktop before retrying. Nothing was written to the cloud',
   '确认大量删除': 'Confirm bulk deletion',

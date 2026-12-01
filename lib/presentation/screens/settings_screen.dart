@@ -1814,8 +1814,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ? CloudOAuthService.defaultGoogleClientId
             : CloudOAuthService.defaultOneDriveClientId);
     if (clientId.isEmpty) {
-      final controller = TextEditingController(text: oauthClientId.text.trim());
-      final entered = await showDialog<String>(
+      final idController =
+          TextEditingController(text: oauthClientId.text.trim());
+      final secretController =
+          TextEditingController(text: oauthClientSecret.text.trim());
+      final entered = await showDialog<({String id, String secret})>(
         context: context,
         builder: (context) => AlertDialog(
           title: LText('登录 $serviceName 账户'),
@@ -1828,12 +1831,22 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
               const SizedBox(height: 10),
               TextField(
-                controller: controller,
+                controller: idController,
                 decoration: LInputDecoration(
                   labelText: '$serviceName Client ID',
                   hintText: '填写 OAuth 2.0 Client ID',
                 ),
               ),
+              if (isGoogle) ...[
+                const SizedBox(height: 10),
+                TextField(
+                  controller: secretController,
+                  obscureText: true,
+                  decoration: LInputDecoration(
+                    labelText: 'Google Client Secret（桌面应用必填）',
+                  ),
+                ),
+              ],
             ],
           ),
           actions: [
@@ -1842,29 +1855,103 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               child: const LText('取消'),
             ),
             FilledButton(
-              onPressed: () => Navigator.pop(context, controller.text.trim()),
+              onPressed: () => Navigator.pop(context, (
+                id: idController.text.trim(),
+                secret: secretController.text.trim(),
+              )),
               child: const LText('前往浏览器授权'),
             ),
           ],
         ),
       );
-      if (entered == null || entered.isEmpty || !mounted) return;
-      oauthClientId.text = entered;
-      clientId = entered;
+      if (entered == null || entered.id.isEmpty || !mounted) return;
+      oauthClientId.text = entered.id;
+      if (isGoogle && entered.secret.isNotEmpty) {
+        oauthClientSecret.text = entered.secret;
+      }
+      clientId = entered.id;
     }
 
     setState(() => _busy = true);
+    var waitingDialogOpen = false;
+    void closeWaitingDialog() {
+      if (waitingDialogOpen && mounted) {
+        waitingDialogOpen = false;
+        Navigator.of(context, rootNavigator: true).pop();
+      }
+    }
+
     try {
       final auth = CloudOAuthService(client: ref.read(httpClientProvider));
       final clientSecret = oauthClientSecret.text.trim().isNotEmpty
           ? oauthClientSecret.text.trim()
           : CloudOAuthService.defaultGoogleClientSecret;
+      void onWaiting(
+        void Function(String callbackUrl) submitManualUrl,
+        void Function() cancel,
+      ) {
+        if (!mounted) return;
+        waitingDialogOpen = true;
+        final manualController = TextEditingController();
+        unawaited(
+          showDialog<void>(
+            context: context,
+            barrierDismissible: false,
+            builder: (dialogContext) => AlertDialog(
+              title: LText('正在等待 $serviceName 授权'),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const LText(
+                    '请在弹出的浏览器中完成登录并同意授权；若浏览器停留在 127.0.0.1 页面未自动返回，请复制浏览器地址栏完整链接并粘贴到下方：',
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: manualController,
+                    decoration: LInputDecoration(
+                      labelText: '回调链接（可选）',
+                      hintText: 'http://127.0.0.1:.../callback?code=...',
+                    ),
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () {
+                    waitingDialogOpen = false;
+                    Navigator.pop(dialogContext);
+                    cancel();
+                  },
+                  child: const LText('取消'),
+                ),
+                FilledButton(
+                  onPressed: () {
+                    final url = manualController.text.trim();
+                    if (url.isEmpty) return;
+                    waitingDialogOpen = false;
+                    Navigator.pop(dialogContext);
+                    submitManualUrl(url);
+                  },
+                  child: const LText('使用回调链接完成'),
+                ),
+              ],
+            ),
+          ).whenComplete(() => waitingDialogOpen = false),
+        );
+      }
+
       final tokens = isGoogle
           ? await auth.authorizeGoogle(
               clientId: clientId,
               clientSecret: clientSecret,
+              onWaitingForCallback: onWaiting,
             )
-          : await auth.authorizeOneDrive(clientId: clientId);
+          : await auth.authorizeOneDrive(
+              clientId: clientId,
+              onWaitingForCallback: onWaiting,
+            );
+      closeWaitingDialog();
       if (!mounted) return;
       providerSecret.text = tokens.accessToken;
       if (tokens.refreshToken != null && tokens.refreshToken!.isNotEmpty) {
@@ -1880,6 +1967,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       }
       _message('$serviceName 登录成功');
     } catch (error) {
+      closeWaitingDialog();
       _message('$error');
     } finally {
       if (mounted) setState(() => _busy = false);

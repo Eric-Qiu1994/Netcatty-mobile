@@ -131,6 +131,10 @@ class CloudOAuthService {
   Future<CloudOAuthTokens> authorizeGoogle({
     required String clientId,
     String? clientSecret,
+    void Function(
+      void Function(String callbackUrl) submitManualUrl,
+      void Function() cancel,
+    )? onWaitingForCallback,
   }) async {
     final trimmedId = clientId.trim();
     if (trimmedId.isEmpty) {
@@ -144,6 +148,7 @@ class CloudOAuthService {
         redirectUri: redirectUri,
         pkce: pkce,
       ),
+      onWaitingForCallback: onWaitingForCallback,
     );
     final tokens = await exchangeGoogleCode(
       clientId: trimmedId,
@@ -168,6 +173,10 @@ class CloudOAuthService {
 
   Future<CloudOAuthTokens> authorizeOneDrive({
     required String clientId,
+    void Function(
+      void Function(String callbackUrl) submitManualUrl,
+      void Function() cancel,
+    )? onWaitingForCallback,
   }) async {
     final trimmedId = clientId.trim();
     if (trimmedId.isEmpty) {
@@ -181,6 +190,7 @@ class CloudOAuthService {
         redirectUri: redirectUri,
         pkce: pkce,
       ),
+      onWaitingForCallback: onWaitingForCallback,
     );
     final tokens = await exchangeOneDriveCode(
       clientId: trimmedId,
@@ -202,68 +212,125 @@ class CloudOAuthService {
     );
   }
 
+  static String extractCodeFromCallbackUri(
+    Uri uri, {
+    required String expectedState,
+  }) {
+    final query = uri.queryParameters;
+    final error = query['error'];
+    final errorDescription = query['error_description'];
+    if (error != null && error.isNotEmpty) {
+      throw StateError('OAuth 授权失败：${errorDescription ?? error}');
+    }
+    final state = query['state'];
+    final code = query['code'];
+    if (state != expectedState || code == null || code.isEmpty) {
+      throw StateError('OAuth 回调校验失败');
+    }
+    return code;
+  }
+
   Future<({String code, String redirectUri})> _runLoopbackAuth({
     required PkceChallenge pkce,
     required Uri Function(String redirectUri) buildAuthUri,
+    void Function(
+      void Function(String callbackUrl) submitManualUrl,
+      void Function() cancel,
+    )? onWaitingForCallback,
     Duration timeout = const Duration(minutes: 3),
   }) async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final redirectUri = 'http://127.0.0.1:${server.port}/callback';
     final completer = Completer<String>();
+    var openedInApp = false;
     late final StreamSubscription<HttpRequest> subscription;
     subscription = server.listen((request) async {
-      if (request.uri.path != '/callback') {
+      final path = request.uri.path;
+      if (path == '/favicon.ico') {
         request.response.statusCode = HttpStatus.notFound;
         await request.response.close();
         return;
       }
       final query = request.uri.queryParameters;
-      final error = query['error'];
-      final errorDescription = query['error_description'];
-      final state = query['state'];
-      final code = query['code'];
-
-      request.response.headers.contentType = ContentType.html;
-      if (error != null && error.isNotEmpty) {
-        request.response.write(
-          '<html><body><h3>Authorization failed</h3><p>${htmlEscape.convert(errorDescription ?? error)}</p></body></html>',
-        );
+      if (!query.containsKey('code') && !query.containsKey('error')) {
+        request.response.statusCode = HttpStatus.notFound;
         await request.response.close();
-        if (!completer.isCompleted) {
-          completer.completeError(
-            StateError('OAuth 授权失败：${errorDescription ?? error}'),
-          );
-        }
         return;
       }
-      if (state != pkce.state || code == null || code.isEmpty) {
+      request.response.headers.contentType = ContentType.html;
+      try {
+        final code = extractCodeFromCallbackUri(
+          request.uri,
+          expectedState: pkce.state,
+        );
+        request.response.write(
+          '<!doctype html><html><head><meta charset="utf-8">'
+          '<meta name="viewport" content="width=device-width,initial-scale=1">'
+          '<title>Netcatty Mobile</title></head>'
+          '<body style="font-family:sans-serif;padding:32px;text-align:center;">'
+          '<h2>授权成功</h2>'
+          '<p>已完成授权，请返回 Netcatty Mobile。</p>'
+          '</body></html>',
+        );
+        await request.response.flush();
+        await request.response.close();
+        if (!completer.isCompleted) {
+          completer.complete(code);
+        }
+      } on Object catch (error) {
         request.response.statusCode = HttpStatus.badRequest;
         request.response.write(
-          '<html><body><h3>Invalid OAuth callback</h3></body></html>',
+          '<!doctype html><html><head><meta charset="utf-8"></head>'
+          '<body style="font-family:sans-serif;padding:32px;text-align:center;">'
+          '<h2>授权失败</h2><p>${htmlEscape.convert('$error')}</p>'
+          '</body></html>',
         );
+        await request.response.flush();
         await request.response.close();
         if (!completer.isCompleted) {
-          completer.completeError(StateError('OAuth 回调校验失败'));
+          completer.completeError(error);
         }
-        return;
-      }
-      request.response.write(
-        '<html><body><h3>Authorization complete</h3><p>You can return to Netcatty Mobile now.</p></body></html>',
-      );
-      await request.response.close();
-      if (!completer.isCompleted) {
-        completer.complete(code);
       }
     });
 
+    onWaitingForCallback?.call(
+      (String rawUrl) {
+        try {
+          final parsed = Uri.parse(rawUrl.trim());
+          final code = extractCodeFromCallbackUri(
+            parsed,
+            expectedState: pkce.state,
+          );
+          if (!completer.isCompleted) {
+            completer.complete(code);
+          }
+        } on Object catch (error) {
+          if (!completer.isCompleted) {
+            completer.completeError(error);
+          }
+        }
+      },
+      () {
+        if (!completer.isCompleted) {
+          completer.completeError(StateError('已取消 OAuth 授权'));
+        }
+      },
+    );
+
     try {
       final authUri = buildAuthUri(redirectUri);
-      final opened = await launchUrl(
+      openedInApp = await launchUrl(
         authUri,
-        mode: LaunchMode.externalApplication,
+        mode: LaunchMode.inAppBrowserView,
       );
-      if (!opened) {
-        throw StateError('无法打开系统浏览器进行 OAuth 授权');
+      if (!openedInApp) {
+        final openedExternal = await launchUrl(
+          authUri,
+          mode: LaunchMode.externalApplication,
+        );
+        if (!openedExternal) {
+          throw StateError('无法打开系统浏览器进行 OAuth 授权');
+        }
       }
       final code = await completer.future.timeout(
         timeout,
@@ -271,6 +338,13 @@ class CloudOAuthService {
       );
       return (code: code, redirectUri: redirectUri);
     } finally {
+      if (openedInApp) {
+        try {
+          await closeInAppWebView();
+        } on Object {
+          // Ignore if browser view was already dismissed by the user.
+        }
+      }
       await subscription.cancel();
       await server.close(force: true);
     }

@@ -75,6 +75,14 @@ void main() {
       oneDriveUri.queryParameters['scope'],
       contains('Files.ReadWrite.AppFolder'),
     );
+
+    final code = CloudOAuthService.extractCodeFromCallbackUri(
+      Uri.parse(
+        'http://127.0.0.1:54321/callback?code=auth-code-1&state=${pkce.state}',
+      ),
+      expectedState: pkce.state,
+    );
+    expect(code, 'auth-code-1');
   });
 
   test('Google Drive sync discovers, uploads, downloads, and refreshes token',
