@@ -90,6 +90,13 @@ const englishTranslations = <String, String>{
   '列表': 'List',
   r'请输入 $serviceName OAuth 2.0 凭据（授权完成后将自动获取账号与同步参数）：':
       r'Enter $serviceName OAuth 2.0 credentials (account and sync parameters will be fetched automatically after authorization):',
+  'Google Drive 权限不足 (403)：请确认已勾选 drive.appdata 权限并重新登录':
+      'Insufficient Google Drive permissions (403): please ensure drive.appdata scope is granted and sign in again',
+  'Google Drive 查询失败': 'Google Drive query failed',
+  r'Google Drive API 未启用或权限不足 (403)$suffix':
+      r'Google Drive API not enabled or insufficient permissions (403)$suffix',
+  r'$label (${response.statusCode})$suffix':
+      r'$label (${response.statusCode})$suffix',
   '缺少可信同步基线，无法安全合并本地数据与云端 v2 保险库。请先导出本地备份，并在桌面端确认数据后重试；本次未写入云端':
       'No trusted sync baseline is available to safely merge local data with this v2 vault. Export a local backup and reconcile on desktop before retrying. Nothing was written to the cloud',
   '确认大量删除': 'Confirm bulk deletion',

@@ -1083,6 +1083,31 @@ class CloudSyncService {
     }
   }
 
+  StateError _googleDriveError(String label, http.Response response) {
+    var detail = '';
+    try {
+      final decoded = jsonDecode(response.body);
+      if (decoded is Map && decoded['error'] is Map) {
+        final err = decoded['error'] as Map;
+        detail = (err['message'] ?? err['status'] ?? '').toString().trim();
+      }
+    } on Object {
+      detail = response.body.trim();
+    }
+    if (detail.length > 260) detail = '${detail.substring(0, 260)}…';
+    final suffix = detail.isEmpty ? '' : '：$detail';
+    if (response.statusCode == 403) {
+      if (detail.toLowerCase().contains('insufficient') ||
+          detail.contains('ACCESS_TOKEN_SCOPE_INSUFFICIENT')) {
+        return StateError(
+          'Google Drive 权限不足 (403)：请确认已勾选 drive.appdata 权限并重新登录',
+        );
+      }
+      return StateError('Google Drive API 未启用或权限不足 (403)$suffix');
+    }
+    return StateError('$label (${response.statusCode})$suffix');
+  }
+
   Future<String?> _findGoogleDriveFileId(SyncConnection connection) async {
     final uri = Uri.parse('$_googleDriveApi/files').replace(
       queryParameters: const {
@@ -1101,11 +1126,8 @@ class CloudSyncService {
     if (response.statusCode == 401) {
       throw const _OAuthUnauthorizedException();
     }
-    if (response.statusCode == 403) {
-      throw StateError('Google Drive API 未启用或权限不足 (403)');
-    }
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw StateError('Google Drive 查询失败 (${response.statusCode})');
+      throw _googleDriveError('Google Drive 查询失败', response);
     }
     final json = jsonDecode(response.body) as Map<String, dynamic>;
     final files = json['files'];
@@ -1142,7 +1164,7 @@ class CloudSyncService {
           return null;
         }
         if (response.statusCode < 200 || response.statusCode >= 300) {
-          throw StateError('Google Drive 读取失败 (${response.statusCode})');
+          throw _googleDriveError('Google Drive 读取失败', response);
         }
         _ensureResponseSize(response);
         return _RemoteVault(
@@ -1179,7 +1201,7 @@ class CloudSyncService {
           }
           if (response.statusCode != 404) {
             if (response.statusCode < 200 || response.statusCode >= 300) {
-              throw StateError('Google Drive 更新失败 (${response.statusCode})');
+              throw _googleDriveError('Google Drive 更新失败', response);
             }
             final updatedConnection = active.resourceId == fileId
                 ? active
@@ -1219,7 +1241,7 @@ class CloudSyncService {
           throw const _OAuthUnauthorizedException();
         }
         if (response.statusCode < 200 || response.statusCode >= 300) {
-          throw StateError('Google Drive 上传失败 (${response.statusCode})');
+          throw _googleDriveError('Google Drive 上传失败', response);
         }
         final created = jsonDecode(response.body) as Map<String, dynamic>;
         final createdId = created['id']?.toString();

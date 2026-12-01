@@ -63,13 +63,14 @@ class SnippetsScreen extends ConsumerWidget {
                   )
                 : snippetsViewMode == 'compactGrid'
                     ? GridView.builder(
-                        padding: EdgeInsets.all(10 * scale),
-                        gridDelegate:
-                            const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 3,
-                          mainAxisSpacing: 8,
-                          crossAxisSpacing: 8,
-                          childAspectRatio: 1.05,
+                        padding: EdgeInsets.all(8 * scale),
+                        gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                          maxCrossAxisExtent:
+                              (108 + (snippetsFontSize - 14) * 4)
+                                  .clamp(84.0, 150.0),
+                          mainAxisSpacing: 6 * scale,
+                          crossAxisSpacing: 6 * scale,
+                          childAspectRatio: 2.1,
                         ),
                         itemCount: snippets.length,
                         itemBuilder: (_, index) {
@@ -79,64 +80,23 @@ class SnippetsScreen extends ConsumerWidget {
                             clipBehavior: Clip.antiAlias,
                             child: InkWell(
                               onTap: () => _runSnippet(context, ref, snippet),
-                              onLongPress: () => _edit(context, ref, snippet),
+                              onLongPress: () =>
+                                  _showSnippetActions(context, ref, snippet),
                               child: Padding(
-                                padding: EdgeInsets.all(8 * scale),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                      children: [
-                                        Icon(
-                                          Icons.code,
-                                          size: 16,
-                                          color: Theme.of(context)
-                                              .colorScheme
-                                              .primary,
-                                        ),
-                                        const Spacer(),
-                                        SizedBox(
-                                          width: 24,
-                                          height: 24,
-                                          child: _snippetMenu(
-                                            context,
-                                            ref,
-                                            snippet,
-                                            iconSize: 16,
-                                          ),
-                                        ),
-                                      ],
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: 8 * scale,
+                                  vertical: 4 * scale,
+                                ),
+                                child: Center(
+                                  child: LText(
+                                    snippet.label,
+                                    textAlign: TextAlign.center,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w500,
                                     ),
-                                    const SizedBox(height: 6),
-                                    LText(
-                                      snippet.label,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w600,
-                                        fontSize: 13,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 3),
-                                    Expanded(
-                                      child: LText(
-                                        snippet.command,
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontFamily: 'monospace',
-                                          fontSize:
-                                              (snippetsFontSize - 2).clamp(
-                                            9.0,
-                                            20.0,
-                                          ),
-                                          color: Theme.of(context)
-                                              .colorScheme
-                                              .onSurfaceVariant,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
+                                  ),
                                 ),
                               ),
                             ),
@@ -146,8 +106,8 @@ class SnippetsScreen extends ConsumerWidget {
                     : snippetsViewMode == 'list'
                         ? ListView.separated(
                             padding: EdgeInsets.symmetric(
-                              vertical: 4 * scale,
-                              horizontal: 8 * scale,
+                              vertical: 2 * scale,
+                              horizontal: 6 * scale,
                             ),
                             itemCount: snippets.length,
                             separatorBuilder: (_, __) =>
@@ -156,13 +116,16 @@ class SnippetsScreen extends ConsumerWidget {
                               final snippet = snippets[index];
                               return ListTile(
                                 dense: true,
-                                visualDensity:
-                                    const VisualDensity(vertical: -2),
+                                minTileHeight: 0,
+                                minVerticalPadding: 3 * scale,
+                                visualDensity: const VisualDensity(
+                                  horizontal: -2,
+                                  vertical: -4,
+                                ),
                                 contentPadding: EdgeInsets.symmetric(
-                                  horizontal: 10 * scale,
+                                  horizontal: 8 * scale,
                                   vertical: 0,
                                 ),
-                                leading: const Icon(Icons.code, size: 18),
                                 title: LText(
                                   snippet.label,
                                   maxLines: 1,
@@ -175,23 +138,33 @@ class SnippetsScreen extends ConsumerWidget {
                                   style: TextStyle(
                                     fontFamily: 'monospace',
                                     fontSize:
-                                        (snippetsFontSize - 1).clamp(9.0, 21.0),
+                                        (snippetsFontSize - 2).clamp(8.0, 20.0),
                                   ),
                                 ),
                                 onTap: () => _runSnippet(context, ref, snippet),
-                                trailing: _snippetMenu(context, ref, snippet),
+                                onLongPress: () =>
+                                    _showSnippetActions(context, ref, snippet),
+                                trailing: _snippetMenu(
+                                  context,
+                                  ref,
+                                  snippet,
+                                  iconSize: 18,
+                                ),
                               );
                             },
                           )
                         : ListView.separated(
-                            padding: EdgeInsets.all(12 * scale),
+                            padding: EdgeInsets.all(10 * scale),
                             itemCount: snippets.length,
                             separatorBuilder: (_, __) =>
-                                SizedBox(height: 8 * scale),
+                                SizedBox(height: 6 * scale),
                             itemBuilder: (_, index) {
                               final snippet = snippets[index];
                               return Card(
+                                margin: EdgeInsets.zero,
                                 child: ListTile(
+                                  minTileHeight: 0,
+                                  minVerticalPadding: 6 * scale,
                                   leading: const Icon(Icons.code),
                                   title: LText(snippet.label),
                                   subtitle: LText(
@@ -287,6 +260,64 @@ class SnippetsScreen extends ConsumerWidget {
           ),
         ],
       );
+
+  Future<void> _showSnippetActions(
+    BuildContext context,
+    WidgetRef ref,
+    CommandSnippet snippet,
+  ) async {
+    final action = await showModalBottomSheet<_SnippetAction>(
+      context: context,
+      useSafeArea: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              title: LText(
+                snippet.label,
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+              subtitle: LText(
+                snippet.command,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+              ),
+            ),
+            const Divider(height: 1),
+            ListTile(
+              leading: const Icon(Icons.edit_outlined),
+              title: const LText('编辑'),
+              onTap: () => Navigator.pop(sheetContext, _SnippetAction.edit),
+            ),
+            ListTile(
+              leading: Icon(
+                Icons.delete_outline,
+                color: Theme.of(sheetContext).colorScheme.error,
+              ),
+              title: LText(
+                '删除',
+                style: TextStyle(
+                  color: Theme.of(sheetContext).colorScheme.error,
+                ),
+              ),
+              onTap: () => Navigator.pop(sheetContext, _SnippetAction.delete),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!context.mounted || action == null) return;
+    switch (action) {
+      case _SnippetAction.edit:
+        await _edit(context, ref, snippet);
+        break;
+      case _SnippetAction.delete:
+        await _delete(context, ref, snippet);
+        break;
+    }
+  }
 
   Future<void> _edit(
     BuildContext context,
