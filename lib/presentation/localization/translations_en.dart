@@ -97,6 +97,13 @@ const englishTranslations = <String, String>{
       r'Google Drive API not enabled or insufficient permissions (403)$suffix',
   r'$label (${response.statusCode})$suffix':
       r'$label (${response.statusCode})$suffix',
+  r'文件服务初始化失败：${snapshot.error}':
+      r'Failed to initialize file service: ${snapshot.error}',
+  '读取文件超时，请检查连接后重试':
+      'Reading file timed out, please check connection and retry',
+  'SFTP 通道初始化超时': 'SFTP channel initialization timed out',
+  '读取目录超时，请检查连接后重试':
+      'Listing directory timed out, please check connection and retry',
   '缺少可信同步基线，无法安全合并本地数据与云端 v2 保险库。请先导出本地备份，并在桌面端确认数据后重试；本次未写入云端':
       'No trusted sync baseline is available to safely merge local data with this v2 vault. Export a local backup and reconcile on desktop before retrying. Nothing was written to the cloud',
   '确认大量删除': 'Confirm bulk deletion',

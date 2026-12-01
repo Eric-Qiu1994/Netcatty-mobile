@@ -20,11 +20,17 @@ class AndroidDocumentTreeTransferService extends MountableFileTransferService {
   static const _channel = MethodChannel('app.netcatty.mobile/storage');
 
   static Future<AndroidDocumentTreeTransferService> create() async {
-    final value = await _channel.invokeMapMethod<String, dynamic>('getMount');
-    return AndroidDocumentTreeTransferService._(
-      mounted: value?['mounted'] == true,
-      directoryName: value?['name']?.toString(),
-    );
+    try {
+      final value = await _channel
+          .invokeMapMethod<String, dynamic>('getMount')
+          .timeout(const Duration(seconds: 5));
+      return AndroidDocumentTreeTransferService._(
+        mounted: value?['mounted'] == true,
+        directoryName: value?['name']?.toString(),
+      );
+    } on Object {
+      return AndroidDocumentTreeTransferService._(mounted: false);
+    }
   }
 
   @override

@@ -118,8 +118,13 @@ abstract class FileTransferService {
     return builder.takeBytes();
   }
 
-  Future<String> readText(String path) async =>
-      utf8.decode(await readBytes(path), allowMalformed: true);
+  Future<String> readText(String path) async => utf8.decode(
+        await readBytes(path).timeout(
+          const Duration(seconds: 20),
+          onTimeout: () => throw TimeoutException('读取文件超时，请检查连接后重试'),
+        ),
+        allowMalformed: true,
+      );
 
   Future<void> writeBytes(String path, Uint8List data) =>
       writeStream(path, Stream.value(data));
@@ -328,6 +333,7 @@ class SftpService extends FileTransferService {
     }
   }
 
+  static const _sftpTimeout = Duration(seconds: 20);
   SftpClient? _client;
 
   @override
@@ -344,7 +350,16 @@ class SftpService extends FileTransferService {
   Future<SftpClient> get _sftp async {
     final ssh = session.sshClient;
     if (ssh == null) throw StateError('当前会话不支持 SFTP');
-    return _client ??= await ssh.sftp();
+    if (_client != null) return _client!;
+    try {
+      return _client = await ssh.sftp().timeout(
+            _sftpTimeout,
+            onTimeout: () => throw TimeoutException('SFTP 通道初始化超时'),
+          );
+    } on Object {
+      _client = null;
+      rethrow;
+    }
   }
 
   @override
@@ -362,7 +377,17 @@ class SftpService extends FileTransferService {
 
   @override
   Future<List<RemoteEntry>> list(String path) async {
-    final entries = await (await _sftp).listdir(path);
+    late final List<SftpName> entries;
+    try {
+      final client = await _sftp;
+      entries = await client.listdir(path).timeout(
+            _sftpTimeout,
+            onTimeout: () => throw TimeoutException('读取目录超时，请检查连接后重试'),
+          );
+    } on TimeoutException {
+      _client = null;
+      rethrow;
+    }
     return entries
         .where((item) =>
             item.filename != '.' &&

@@ -32,7 +32,7 @@ class SftpScreen extends ConsumerStatefulWidget {
 }
 
 class _SftpScreenState extends ConsumerState<SftpScreen> {
-  late final Future<MountableFileTransferService> _localService;
+  late Future<MountableFileTransferService> _localService;
   final _remoteServices = <String, SftpService>{};
   var _leftKey = GlobalKey<_SftpPaneState>();
   var _rightKey = GlobalKey<_SftpPaneState>();
@@ -79,6 +79,34 @@ class _SftpScreenState extends ConsumerState<SftpScreen> {
     return FutureBuilder<MountableFileTransferService>(
       future: _localService,
       builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return SafeArea(
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.error_outline, size: 42),
+                    const SizedBox(height: 12),
+                    LText('文件服务初始化失败：${snapshot.error}'),
+                    const SizedBox(height: 12),
+                    FilledButton.icon(
+                      onPressed: () => setState(() {
+                        _localService = widget.localService ??
+                            (Platform.isAndroid
+                                ? AndroidDocumentTreeTransferService.create()
+                                : LocalFileTransferService.create());
+                      }),
+                      icon: const Icon(Icons.refresh),
+                      label: const LText('重试'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }
         if (!snapshot.hasData) {
           return const SafeArea(
             child: Center(child: CircularProgressIndicator()),
