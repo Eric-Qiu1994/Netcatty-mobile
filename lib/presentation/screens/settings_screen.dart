@@ -58,7 +58,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   final oauthRefreshToken = TextEditingController();
   final masterPassword = TextEditingController();
   var provider = SyncProviderType.webdav;
-  var providerEnabled = true;
+  var providerEnabled = false;
   Map<SyncProviderType, SyncConnection> _providerConnections = {};
   int? _tokenExpiresAt;
   var s3ForcePathStyle = true;
@@ -72,6 +72,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   var settingsCompactness = 'normal';
   var syncCompactness = 'normal';
   var snippetsCompactness = 'normal';
+  var snippetsViewMode = 'default';
   var sftpSyntaxHighlight = true;
   var terminalSecureKeyboard = false;
   var terminalTapToShowKeyboard = true;
@@ -159,6 +160,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     settingsCompactness = settings.settingsCompactness;
     syncCompactness = settings.syncCompactness;
     snippetsCompactness = settings.snippetsCompactness;
+    snippetsViewMode = settings.snippetsViewMode;
     sftpSyntaxHighlight = settings.sftpSyntaxHighlight;
     terminalSecureKeyboard = settings.terminalSecureKeyboard;
     terminalTapToShowKeyboard = settings.terminalTapToShowKeyboard;
@@ -198,7 +200,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     oauthClientSecret.text = conn?.oauthClientSecret ?? '';
     oauthRefreshToken.text = conn?.refreshToken ?? '';
     _tokenExpiresAt = conn?.tokenExpiresAt;
-    providerEnabled = conn?.enabled ?? true;
+    providerEnabled = conn?.enabled ?? false;
     _githubUser = (type == SyncProviderType.githubGist ||
             type == SyncProviderType.googleDrive ||
             type == SyncProviderType.oneDrive)
@@ -857,6 +859,40 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               setState(() => snippetsCompactness = value);
                               setPageState(() {});
                             },
+                          ),
+                          const SizedBox(height: 10),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const LText('命令片段样式'),
+                              const SizedBox(height: 6),
+                              SizedBox(
+                                width: double.infinity,
+                                child: SegmentedButton<String>(
+                                  segments: const [
+                                    ButtonSegment(
+                                      value: 'default',
+                                      label: LText('默认'),
+                                    ),
+                                    ButtonSegment(
+                                      value: 'compactGrid',
+                                      label: LText('小方块'),
+                                    ),
+                                    ButtonSegment(
+                                      value: 'list',
+                                      label: LText('列表'),
+                                    ),
+                                  ],
+                                  selected: {snippetsViewMode},
+                                  onSelectionChanged: (selection) {
+                                    setState(
+                                      () => snippetsViewMode = selection.first,
+                                    );
+                                    setPageState(() {});
+                                  },
+                                ),
+                              ),
+                            ],
                           ),
                           const SizedBox(height: 12),
                           SizedBox(
@@ -1813,11 +1849,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         : (isGoogle
             ? CloudOAuthService.defaultGoogleClientId
             : CloudOAuthService.defaultOneDriveClientId);
-    if (clientId.isEmpty) {
-      final idController =
-          TextEditingController(text: oauthClientId.text.trim());
-      final secretController =
-          TextEditingController(text: oauthClientSecret.text.trim());
+    var clientSecret = oauthClientSecret.text.trim().isNotEmpty
+        ? oauthClientSecret.text.trim()
+        : CloudOAuthService.defaultGoogleClientSecret;
+    if (clientId.isEmpty || (isGoogle && clientSecret.isEmpty)) {
+      final idController = TextEditingController(text: clientId);
+      final secretController = TextEditingController(text: clientSecret);
       final entered = await showDialog<({String id, String secret})>(
         context: context,
         builder: (context) => AlertDialog(
@@ -1827,7 +1864,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               LText(
-                '请输入 $serviceName OAuth 2.0 Client ID（授权完成后将自动获取账号与同步参数）：',
+                '请输入 $serviceName OAuth 2.0 凭据（授权完成后将自动获取账号与同步参数）：',
               ),
               const SizedBox(height: 10),
               TextField(
@@ -1868,6 +1905,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       oauthClientId.text = entered.id;
       if (isGoogle && entered.secret.isNotEmpty) {
         oauthClientSecret.text = entered.secret;
+        clientSecret = entered.secret;
       }
       clientId = entered.id;
     }
@@ -1883,9 +1921,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
     try {
       final auth = CloudOAuthService(client: ref.read(httpClientProvider));
-      final clientSecret = oauthClientSecret.text.trim().isNotEmpty
-          ? oauthClientSecret.text.trim()
-          : CloudOAuthService.defaultGoogleClientSecret;
       void onWaiting(
         void Function(String callbackUrl) submitManualUrl,
         void Function() cancel,
@@ -1946,10 +1981,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               clientId: clientId,
               clientSecret: clientSecret,
               onWaitingForCallback: onWaiting,
+              onCodeReceived: closeWaitingDialog,
             )
           : await auth.authorizeOneDrive(
               clientId: clientId,
               onWaitingForCallback: onWaiting,
+              onCodeReceived: closeWaitingDialog,
             );
       closeWaitingDialog();
       if (!mounted) return;
@@ -2141,6 +2178,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             settingsCompactness: settingsCompactness,
             syncCompactness: syncCompactness,
             snippetsCompactness: snippetsCompactness,
+            snippetsViewMode: snippetsViewMode,
             sftpSyntaxHighlight: sftpSyntaxHighlight,
             terminalSecureKeyboard: terminalSecureKeyboard,
             terminalTapToShowKeyboard: terminalTapToShowKeyboard,

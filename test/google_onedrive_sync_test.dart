@@ -310,15 +310,23 @@ void main() {
       {SyncProviderType.webdav, SyncProviderType.oneDrive},
     );
 
+    const defaultConn = SyncConnection(
+      type: SyncProviderType.webdav,
+      endpoint: 'https://dav.example.com',
+    );
+    expect(defaultConn.enabled, isFalse);
+
     final settings = AppSettings.fromJson({
       'syncFontSize': 16,
       'settingsCompactness': 'compact',
       'syncCompactness': 'comfortable',
       'snippetsCompactness': 'compact',
+      'snippetsViewMode': 'compactGrid',
     });
     expect(settings.syncFontSize, 16);
     expect(settings.settingsCompactness, 'compact');
     expect(settings.syncCompactness, 'comfortable');
     expect(settings.snippetsCompactness, 'compact');
+    expect(settings.snippetsViewMode, 'compactGrid');
   });
 }

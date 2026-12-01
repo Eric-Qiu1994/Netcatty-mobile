@@ -23,6 +23,9 @@ class SnippetsScreen extends ConsumerWidget {
     final snippetsCompactness = ref.watch(
       settingsControllerProvider.select((s) => s.snippetsCompactness),
     );
+    final snippetsViewMode = ref.watch(
+      settingsControllerProvider.select((s) => s.snippetsViewMode),
+    );
     final scale = compactnessScale(snippetsCompactness);
     final density = switch (snippetsCompactness) {
       'compact' => VisualDensity.compact,
@@ -58,99 +61,232 @@ class SnippetsScreen extends ConsumerWidget {
                       label: const LText('新建片段'),
                     ),
                   )
-                : ListView.separated(
-                    padding: EdgeInsets.all(12 * scale),
-                    itemCount: snippets.length,
-                    separatorBuilder: (_, __) => SizedBox(height: 8 * scale),
-                    itemBuilder: (_, index) {
-                      final snippet = snippets[index];
-                      return Card(
-                        child: ListTile(
-                          leading: const Icon(Icons.code),
-                          title: LText(snippet.label),
-                          subtitle: LText(
-                            snippet.command,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontFamily: 'monospace',
-                              fontSize: snippetsFontSize,
-                            ),
-                          ),
-                          onTap: () {
-                            final active =
-                                ref.read(sessionControllerProvider).active;
-                            if (active == null) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(content: LText('请先建立终端会话')),
-                              );
-                            } else {
-                              ref.read(sessionControllerProvider.notifier).send(
-                                  snippet.command,
-                                  enter: snippet.autoRun);
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: LText('已发送到 ${active.host.label}'),
-                                ),
-                              );
-                            }
-                          },
-                          trailing: PopupMenuButton<_SnippetAction>(
-                            key: ValueKey('snippet-actions-${snippet.id}'),
-                            tooltip: localized('片段操作'),
-                            onSelected: (action) async {
-                              switch (action) {
-                                case _SnippetAction.edit:
-                                  await _edit(context, ref, snippet);
-                                  break;
-                                case _SnippetAction.delete:
-                                  await _delete(context, ref, snippet);
-                                  break;
-                              }
-                            },
-                            itemBuilder: (context) => [
-                              const PopupMenuItem(
-                                value: _SnippetAction.edit,
-                                child: Row(
+                : snippetsViewMode == 'compactGrid'
+                    ? GridView.builder(
+                        padding: EdgeInsets.all(10 * scale),
+                        gridDelegate:
+                            const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 3,
+                          mainAxisSpacing: 8,
+                          crossAxisSpacing: 8,
+                          childAspectRatio: 1.05,
+                        ),
+                        itemCount: snippets.length,
+                        itemBuilder: (_, index) {
+                          final snippet = snippets[index];
+                          return Card(
+                            margin: EdgeInsets.zero,
+                            clipBehavior: Clip.antiAlias,
+                            child: InkWell(
+                              onTap: () => _runSnippet(context, ref, snippet),
+                              onLongPress: () => _edit(context, ref, snippet),
+                              child: Padding(
+                                padding: EdgeInsets.all(8 * scale),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Icon(Icons.edit_outlined),
-                                    SizedBox(width: 12),
-                                    LText('编辑'),
-                                  ],
-                                ),
-                              ),
-                              PopupMenuItem(
-                                key: ValueKey('delete-snippet-${snippet.id}'),
-                                value: _SnippetAction.delete,
-                                child: Row(
-                                  children: [
-                                    Icon(
-                                      Icons.delete_outline,
-                                      color:
-                                          Theme.of(context).colorScheme.error,
+                                    Row(
+                                      children: [
+                                        Icon(
+                                          Icons.code,
+                                          size: 16,
+                                          color: Theme.of(context)
+                                              .colorScheme
+                                              .primary,
+                                        ),
+                                        const Spacer(),
+                                        SizedBox(
+                                          width: 24,
+                                          height: 24,
+                                          child: _snippetMenu(
+                                            context,
+                                            ref,
+                                            snippet,
+                                            iconSize: 16,
+                                          ),
+                                        ),
+                                      ],
                                     ),
-                                    const SizedBox(width: 12),
+                                    const SizedBox(height: 6),
                                     LText(
-                                      '删除',
-                                      style: TextStyle(
-                                        color:
-                                            Theme.of(context).colorScheme.error,
+                                      snippet.label,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w600,
+                                        fontSize: 13,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Expanded(
+                                      child: LText(
+                                        snippet.command,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontFamily: 'monospace',
+                                          fontSize:
+                                              (snippetsFontSize - 2).clamp(
+                                            9.0,
+                                            20.0,
+                                          ),
+                                          color: Theme.of(context)
+                                              .colorScheme
+                                              .onSurfaceVariant,
+                                        ),
                                       ),
                                     ),
                                   ],
                                 ),
                               ),
-                            ],
+                            ),
+                          );
+                        },
+                      )
+                    : snippetsViewMode == 'list'
+                        ? ListView.separated(
+                            padding: EdgeInsets.symmetric(
+                              vertical: 4 * scale,
+                              horizontal: 8 * scale,
+                            ),
+                            itemCount: snippets.length,
+                            separatorBuilder: (_, __) =>
+                                const Divider(height: 1),
+                            itemBuilder: (_, index) {
+                              final snippet = snippets[index];
+                              return ListTile(
+                                dense: true,
+                                visualDensity:
+                                    const VisualDensity(vertical: -2),
+                                contentPadding: EdgeInsets.symmetric(
+                                  horizontal: 10 * scale,
+                                  vertical: 0,
+                                ),
+                                leading: const Icon(Icons.code, size: 18),
+                                title: LText(
+                                  snippet.label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                subtitle: LText(
+                                  snippet.command,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontFamily: 'monospace',
+                                    fontSize:
+                                        (snippetsFontSize - 1).clamp(9.0, 21.0),
+                                  ),
+                                ),
+                                onTap: () => _runSnippet(context, ref, snippet),
+                                trailing: _snippetMenu(context, ref, snippet),
+                              );
+                            },
+                          )
+                        : ListView.separated(
+                            padding: EdgeInsets.all(12 * scale),
+                            itemCount: snippets.length,
+                            separatorBuilder: (_, __) =>
+                                SizedBox(height: 8 * scale),
+                            itemBuilder: (_, index) {
+                              final snippet = snippets[index];
+                              return Card(
+                                child: ListTile(
+                                  leading: const Icon(Icons.code),
+                                  title: LText(snippet.label),
+                                  subtitle: LText(
+                                    snippet.command,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontFamily: 'monospace',
+                                      fontSize: snippetsFontSize,
+                                    ),
+                                  ),
+                                  onTap: () =>
+                                      _runSnippet(context, ref, snippet),
+                                  trailing: _snippetMenu(context, ref, snippet),
+                                ),
+                              );
+                            },
                           ),
-                        ),
-                      );
-                    },
-                  ),
           ),
         ),
       ),
     );
   }
+
+  void _runSnippet(
+    BuildContext context,
+    WidgetRef ref,
+    CommandSnippet snippet,
+  ) {
+    final active = ref.read(sessionControllerProvider).active;
+    if (active == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: LText('请先建立终端会话')),
+      );
+      return;
+    }
+    ref
+        .read(sessionControllerProvider.notifier)
+        .send(snippet.command, enter: snippet.autoRun);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: LText('已发送到 ${active.host.label}')),
+    );
+  }
+
+  Widget _snippetMenu(
+    BuildContext context,
+    WidgetRef ref,
+    CommandSnippet snippet, {
+    double? iconSize,
+  }) =>
+      PopupMenuButton<_SnippetAction>(
+        key: ValueKey('snippet-actions-${snippet.id}'),
+        tooltip: localized('片段操作'),
+        padding: EdgeInsets.zero,
+        icon: Icon(Icons.more_vert, size: iconSize),
+        onSelected: (action) async {
+          switch (action) {
+            case _SnippetAction.edit:
+              await _edit(context, ref, snippet);
+              break;
+            case _SnippetAction.delete:
+              await _delete(context, ref, snippet);
+              break;
+          }
+        },
+        itemBuilder: (context) => [
+          const PopupMenuItem(
+            value: _SnippetAction.edit,
+            child: Row(
+              children: [
+                Icon(Icons.edit_outlined),
+                SizedBox(width: 12),
+                LText('编辑'),
+              ],
+            ),
+          ),
+          PopupMenuItem(
+            key: ValueKey('delete-snippet-${snippet.id}'),
+            value: _SnippetAction.delete,
+            child: Row(
+              children: [
+                Icon(
+                  Icons.delete_outline,
+                  color: Theme.of(context).colorScheme.error,
+                ),
+                const SizedBox(width: 12),
+                LText(
+                  '删除',
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
 
   Future<void> _edit(
     BuildContext context,

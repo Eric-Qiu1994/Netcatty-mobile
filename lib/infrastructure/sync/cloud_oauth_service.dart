@@ -135,6 +135,7 @@ class CloudOAuthService {
       void Function(String callbackUrl) submitManualUrl,
       void Function() cancel,
     )? onWaitingForCallback,
+    void Function()? onCodeReceived,
   }) async {
     final trimmedId = clientId.trim();
     if (trimmedId.isEmpty) {
@@ -149,6 +150,7 @@ class CloudOAuthService {
         pkce: pkce,
       ),
       onWaitingForCallback: onWaitingForCallback,
+      onCodeReceived: onCodeReceived,
     );
     final tokens = await exchangeGoogleCode(
       clientId: trimmedId,
@@ -177,6 +179,7 @@ class CloudOAuthService {
       void Function(String callbackUrl) submitManualUrl,
       void Function() cancel,
     )? onWaitingForCallback,
+    void Function()? onCodeReceived,
   }) async {
     final trimmedId = clientId.trim();
     if (trimmedId.isEmpty) {
@@ -191,6 +194,7 @@ class CloudOAuthService {
         pkce: pkce,
       ),
       onWaitingForCallback: onWaitingForCallback,
+      onCodeReceived: onCodeReceived,
     );
     final tokens = await exchangeOneDriveCode(
       clientId: trimmedId,
@@ -237,6 +241,7 @@ class CloudOAuthService {
       void Function(String callbackUrl) submitManualUrl,
       void Function() cancel,
     )? onWaitingForCallback,
+    void Function()? onCodeReceived,
     Duration timeout = const Duration(minutes: 3),
   }) async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -258,6 +263,7 @@ class CloudOAuthService {
         return;
       }
       request.response.headers.contentType = ContentType.html;
+      request.response.headers.set(HttpHeaders.connectionHeader, 'close');
       try {
         final code = extractCodeFromCallbackUri(
           request.uri,
@@ -275,6 +281,7 @@ class CloudOAuthService {
         await request.response.flush();
         await request.response.close();
         if (!completer.isCompleted) {
+          onCodeReceived?.call();
           completer.complete(code);
         }
       } on Object catch (error) {
@@ -288,6 +295,7 @@ class CloudOAuthService {
         await request.response.flush();
         await request.response.close();
         if (!completer.isCompleted) {
+          onCodeReceived?.call();
           completer.completeError(error);
         }
       }
@@ -302,6 +310,7 @@ class CloudOAuthService {
             expectedState: pkce.state,
           );
           if (!completer.isCompleted) {
+            onCodeReceived?.call();
             completer.complete(code);
           }
         } on Object catch (error) {
@@ -339,11 +348,7 @@ class CloudOAuthService {
       return (code: code, redirectUri: redirectUri);
     } finally {
       if (openedInApp) {
-        try {
-          await closeInAppWebView();
-        } on Object {
-          // Ignore if browser view was already dismissed by the user.
-        }
+        unawaited(closeInAppWebView().catchError((_) {}));
       }
       await subscription.cancel();
       await server.close(force: true);

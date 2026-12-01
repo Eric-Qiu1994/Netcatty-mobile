@@ -82,6 +82,14 @@ const englishTranslations = <String, String>{
   '使用回调链接完成': 'Complete with callback URL',
   '<p>已完成授权，请返回 Netcatty Mobile。</p>':
       '<p>Authorization complete. You can return to Netcatty Mobile.</p>',
+  '请先在云同步设置中手动启用至少一个同步方式':
+      'Please manually enable at least one sync provider in Cloud Sync settings first',
+  '命令片段样式': 'Snippets layout style',
+  '默认': 'Default',
+  '小方块': 'Compact tiles',
+  '列表': 'List',
+  r'请输入 $serviceName OAuth 2.0 凭据（授权完成后将自动获取账号与同步参数）：':
+      r'Enter $serviceName OAuth 2.0 credentials (account and sync parameters will be fetched automatically after authorization):',
   '缺少可信同步基线，无法安全合并本地数据与云端 v2 保险库。请先导出本地备份，并在桌面端确认数据后重试；本次未写入云端':
       'No trusted sync baseline is available to safely merge local data with this v2 vault. Export a local backup and reconcile on desktop before retrying. Nothing was written to the cloud',
   '确认大量删除': 'Confirm bulk deletion',

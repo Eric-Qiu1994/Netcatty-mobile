@@ -116,11 +116,7 @@ class CloudSyncService {
   }) async {
     final enabled = await repository.loadEnabledSyncConnections();
     if (enabled.isEmpty) {
-      final active = await repository.loadSyncConnection();
-      if (active != null && !active.enabled) {
-        throw StateError('请先在云同步设置中启用至少一个同步方式');
-      }
-      return synchronize(local, overrideShrink: overrideShrink);
+      throw StateError('请先在云同步设置中手动启用至少一个同步方式');
     }
     if (enabled.length == 1) {
       return _synchronize(

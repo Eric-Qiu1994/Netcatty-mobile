@@ -27,6 +27,7 @@ const supportedCustomBackgroundAlignments = <String>{
 };
 const supportedCustomBackgroundScopes = <String>{'global', 'terminal'};
 const supportedCompactnessModes = <String>{'compact', 'normal', 'comfortable'};
+const supportedSnippetsViewModes = <String>{'default', 'compactGrid', 'list'};
 
 double compactnessScale(String mode) => switch (mode) {
       'compact' => 0.72,
@@ -71,6 +72,7 @@ class AppSettings {
     this.settingsCompactness = 'normal',
     this.syncCompactness = 'normal',
     this.snippetsCompactness = 'normal',
+    this.snippetsViewMode = 'default',
     this.terminalSecureKeyboard = false,
     this.terminalTapToShowKeyboard = true,
     this.confirmBeforeMultiLinePaste = true,
@@ -142,6 +144,7 @@ class AppSettings {
       syncCompactness: _compactnessMode(json['syncCompactness']?.toString()),
       snippetsCompactness:
           _compactnessMode(json['snippetsCompactness']?.toString()),
+      snippetsViewMode: _snippetsViewMode(json['snippetsViewMode']?.toString()),
       terminalSecureKeyboard: json['terminalSecureKeyboard'] == true,
       terminalTapToShowKeyboard: json['terminalTapToShowKeyboard'] != false,
       confirmBeforeMultiLinePaste: json['confirmBeforeMultiLinePaste'] != false,
@@ -183,6 +186,7 @@ class AppSettings {
   final String settingsCompactness;
   final String syncCompactness;
   final String snippetsCompactness;
+  final String snippetsViewMode;
   final bool terminalSecureKeyboard;
   final bool terminalTapToShowKeyboard;
   final bool confirmBeforeMultiLinePaste;
@@ -213,6 +217,7 @@ class AppSettings {
     String? settingsCompactness,
     String? syncCompactness,
     String? snippetsCompactness,
+    String? snippetsViewMode,
     bool? terminalSecureKeyboard,
     bool? terminalTapToShowKeyboard,
     bool? confirmBeforeMultiLinePaste,
@@ -243,6 +248,7 @@ class AppSettings {
         settingsCompactness: settingsCompactness ?? this.settingsCompactness,
         syncCompactness: syncCompactness ?? this.syncCompactness,
         snippetsCompactness: snippetsCompactness ?? this.snippetsCompactness,
+        snippetsViewMode: snippetsViewMode ?? this.snippetsViewMode,
         terminalSecureKeyboard:
             terminalSecureKeyboard ?? this.terminalSecureKeyboard,
         terminalTapToShowKeyboard:
@@ -282,6 +288,7 @@ class AppSettings {
         'settingsCompactness': settingsCompactness,
         'syncCompactness': syncCompactness,
         'snippetsCompactness': snippetsCompactness,
+        'snippetsViewMode': snippetsViewMode,
         'terminalSecureKeyboard': terminalSecureKeyboard,
         'terminalTapToShowKeyboard': terminalTapToShowKeyboard,
         'confirmBeforeMultiLinePaste': confirmBeforeMultiLinePaste,
@@ -316,6 +323,9 @@ class AppSettings {
 
   static String _compactnessMode(String? value) =>
       supportedCompactnessModes.contains(value) ? value! : 'normal';
+
+  static String _snippetsViewMode(String? value) =>
+      supportedSnippetsViewModes.contains(value) ? value! : 'default';
 
   static String _aiReasoningEffort(String? value) =>
       supportedAiReasoningEfforts.contains(value)
@@ -427,7 +437,7 @@ class SyncConnection {
     this.oauthClientSecret,
     this.refreshToken,
     this.tokenExpiresAt,
-    this.enabled = true,
+    this.enabled = false,
   });
 
   factory SyncConnection.fromJson(Map<String, dynamic> json) => SyncConnection(
@@ -446,7 +456,7 @@ class SyncConnection {
         allowInsecure: json['allowInsecure'] as bool? ?? false,
         oauthClientId: json['oauthClientId']?.toString(),
         tokenExpiresAt: (json['tokenExpiresAt'] as num?)?.toInt(),
-        enabled: json['enabled'] as bool? ?? true,
+        enabled: json['enabled'] as bool? ?? false,
       );
 
   final SyncProviderType type;
