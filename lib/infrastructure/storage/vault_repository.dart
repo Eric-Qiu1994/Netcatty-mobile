@@ -336,7 +336,16 @@ class VaultRepository {
     final secret = await _secureStorage.read(key: 'sync.provider.secret');
     final sessionToken =
         await _secureStorage.read(key: 'sync.provider.sessionToken');
-    return connection.copyWith(secret: secret, sessionToken: sessionToken);
+    final refreshToken =
+        await _secureStorage.read(key: 'sync.provider.refreshToken');
+    final oauthClientSecret =
+        await _secureStorage.read(key: 'sync.provider.oauthClientSecret');
+    return connection.copyWith(
+      secret: secret,
+      sessionToken: sessionToken,
+      refreshToken: refreshToken,
+      oauthClientSecret: oauthClientSecret,
+    );
   }
 
   Future<void> saveSyncConnection(SyncConnection connection) async {
@@ -345,6 +354,14 @@ class VaultRepository {
     await _writeSecret(
       'sync.provider.sessionToken',
       connection.sessionToken,
+    );
+    await _writeSecret(
+      'sync.provider.refreshToken',
+      connection.refreshToken,
+    );
+    await _writeSecret(
+      'sync.provider.oauthClientSecret',
+      connection.oauthClientSecret,
     );
   }
 

@@ -18,6 +18,7 @@ import '../../infrastructure/storage/background_image_service.dart';
 import '../../infrastructure/storage/vault_repository.dart';
 import '../../infrastructure/storage/vault_export_service.dart';
 import '../../infrastructure/http_client_provider.dart';
+import '../../infrastructure/sync/cloud_oauth_service.dart';
 import '../../infrastructure/sync/cloud_sync_service.dart';
 import '../../infrastructure/sync/sync_safety.dart';
 import '../../infrastructure/sync/github_auth_service.dart';
@@ -52,8 +53,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   final s3AccessKeyId = TextEditingController();
   final s3SessionToken = TextEditingController();
   final s3Prefix = TextEditingController();
+  final oauthClientId = TextEditingController();
+  final oauthClientSecret = TextEditingController();
+  final oauthRefreshToken = TextEditingController();
   final masterPassword = TextEditingController();
   var provider = SyncProviderType.webdav;
+  int? _tokenExpiresAt;
   var s3ForcePathStyle = true;
   var s3AllowInsecure = false;
   var themeMode = 'dark';
@@ -117,6 +122,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     s3AccessKeyId.dispose();
     s3SessionToken.dispose();
     s3Prefix.dispose();
+    oauthClientId.dispose();
+    oauthClientSecret.dispose();
+    oauthRefreshToken.dispose();
     masterPassword.dispose();
     super.dispose();
   }
@@ -137,6 +145,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     s3Prefix.text = sync?.prefix ?? '';
     s3ForcePathStyle = sync?.forcePathStyle ?? true;
     s3AllowInsecure = sync?.allowInsecure ?? false;
+    oauthClientId.text = sync?.oauthClientId ?? '';
+    oauthClientSecret.text = sync?.oauthClientSecret ?? '';
+    oauthRefreshToken.text = sync?.refreshToken ?? '';
+    _tokenExpiresAt = sync?.tokenExpiresAt;
     masterPassword.text = await repository.readMasterPassword() ?? '';
     autoSyncEnabled = settings.autoSyncEnabled;
     themeMode = settings.themeMode;
@@ -155,12 +167,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     customBackgroundScope = settings.customBackgroundScope;
     _persistedBackgroundPath = settings.customBackgroundPath;
     language = settings.language;
-    _githubUser =
-        sync?.type == SyncProviderType.githubGist ? sync?.username : null;
+    _githubUser = (sync?.type == SyncProviderType.githubGist ||
+            sync?.type == SyncProviderType.googleDrive ||
+            sync?.type == SyncProviderType.oneDrive)
+        ? sync?.username
+        : null;
     if (mounted) {
       setState(() => provider = sync?.type ?? SyncProviderType.webdav);
       if ((sync?.type == SyncProviderType.githubGist ||
-              sync?.type == SyncProviderType.s3) &&
+              sync?.type == SyncProviderType.s3 ||
+              sync?.type == SyncProviderType.googleDrive ||
+              sync?.type == SyncProviderType.oneDrive) &&
           sync?.secret?.isNotEmpty == true &&
           masterPassword.text.isNotEmpty) {
         unawaited(_refreshSyncVersions());
@@ -191,6 +208,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       SyncProviderType.githubGist =>
         providerSecret.text.isEmpty ? '未登录' : 'GitHub',
       SyncProviderType.s3 => s3Bucket.text.trim().isEmpty ? '未配置' : 'S3',
+      SyncProviderType.googleDrive =>
+        providerSecret.text.isEmpty ? '未登录' : 'Google Drive',
+      SyncProviderType.oneDrive =>
+        providerSecret.text.isEmpty ? '未登录' : 'OneDrive',
     };
 
     const zhLabel = '简体中文';
@@ -844,34 +865,51 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         padding: const EdgeInsets.all(14),
                         child: Column(
                           children: [
-                            SegmentedButton<SyncProviderType>(
-                              expandedInsets: EdgeInsets.zero,
-                              segments: const [
-                                ButtonSegment(
-                                  value: SyncProviderType.webdav,
-                                  label: _AdaptiveSyncProviderLabel('WebDAV'),
-                                  icon: Icon(Icons.cloud_outlined),
-                                ),
-                                ButtonSegment(
-                                  value: SyncProviderType.githubGist,
-                                  label: _AdaptiveSyncProviderLabel('GitHub'),
-                                  icon: Icon(Icons.code),
-                                ),
-                                ButtonSegment(
-                                  value: SyncProviderType.s3,
-                                  label: _AdaptiveSyncProviderLabel('S3'),
-                                  icon: Icon(Icons.storage_outlined),
-                                ),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                for (final item in const [
+                                  (
+                                    SyncProviderType.webdav,
+                                    'WebDAV',
+                                    Icons.cloud_outlined,
+                                  ),
+                                  (
+                                    SyncProviderType.githubGist,
+                                    'GitHub',
+                                    Icons.code,
+                                  ),
+                                  (
+                                    SyncProviderType.s3,
+                                    'S3',
+                                    Icons.storage_outlined,
+                                  ),
+                                  (
+                                    SyncProviderType.googleDrive,
+                                    'Google Drive',
+                                    Icons.add_to_drive_outlined,
+                                  ),
+                                  (
+                                    SyncProviderType.oneDrive,
+                                    'OneDrive',
+                                    Icons.cloud_queue_outlined,
+                                  ),
+                                ])
+                                  ChoiceChip(
+                                    avatar: Icon(item.$3, size: 18),
+                                    label: LText(item.$2),
+                                    selected: provider == item.$1,
+                                    onSelected: (_) {
+                                      setState(() {
+                                        provider = item.$1;
+                                        _syncVersions = null;
+                                        _syncVersionsError = null;
+                                      });
+                                      setPageState(() {});
+                                    },
+                                  ),
                               ],
-                              selected: {provider},
-                              onSelectionChanged: (value) {
-                                setState(() {
-                                  provider = value.first;
-                                  _syncVersions = null;
-                                  _syncVersionsError = null;
-                                });
-                                setPageState(() {});
-                              },
                             ),
                             const SizedBox(height: 14),
                             if (provider == SyncProviderType.webdav) ...[
@@ -994,6 +1032,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               ),
                               const SizedBox(height: 10),
                               _syncVersionsCard(),
+                            ] else if (provider ==
+                                    SyncProviderType.googleDrive ||
+                                provider == SyncProviderType.oneDrive) ...[
+                              _buildOAuthCloudSection(
+                                isGoogle:
+                                    provider == SyncProviderType.googleDrive,
+                                setPageState: setPageState,
+                              ),
                             ] else ...[
                               ListTile(
                                 contentPadding: EdgeInsets.zero,
@@ -1207,9 +1253,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   String _syncVersionStatus() {
     if (providerSecret.text.isEmpty) {
-      return provider == SyncProviderType.s3
-          ? '填写 S3 凭据后查看同步版本'
-          : '登录 GitHub 后查看同步版本';
+      return switch (provider) {
+        SyncProviderType.s3 => '填写 S3 凭据后查看同步版本',
+        SyncProviderType.googleDrive => '登录 Google Drive 后查看同步版本',
+        SyncProviderType.oneDrive => '登录 OneDrive 后查看同步版本',
+        _ => '登录 GitHub 后查看同步版本',
+      };
     }
     if (_checkingSyncVersions) return '正在读取本地与云端版本…';
     if (_syncVersionsError != null) {
@@ -1315,19 +1364,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   Future<void> _saveSync() async {
+    final isOAuthAccount = provider == SyncProviderType.githubGist ||
+        provider == SyncProviderType.googleDrive ||
+        provider == SyncProviderType.oneDrive;
     final connection = SyncConnection(
       type: provider,
       endpoint: endpoint.text.trim(),
-      // GitHub 用户名仅用于展示，不参与 API 认证。
-      username: provider == SyncProviderType.githubGist
+      // OAuth 用户名/邮箱仅用于展示，不参与 API 认证。
+      username: isOAuthAccount
           ? _githubUser
           : provider == SyncProviderType.webdav
               ? username.text.trim()
               : null,
       secret: providerSecret.text,
-      resourceId: provider == SyncProviderType.githubGist
-          ? resourceId.text.trim()
-          : null,
+      resourceId: isOAuthAccount ? resourceId.text.trim() : null,
       region: provider == SyncProviderType.s3 ? s3Region.text.trim() : null,
       bucket: provider == SyncProviderType.s3 ? s3Bucket.text.trim() : null,
       accessKeyId:
@@ -1337,6 +1387,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       prefix: provider == SyncProviderType.s3 ? s3Prefix.text.trim() : null,
       forcePathStyle: s3ForcePathStyle,
       allowInsecure: s3AllowInsecure,
+      oauthClientId: (provider == SyncProviderType.googleDrive ||
+              provider == SyncProviderType.oneDrive)
+          ? oauthClientId.text.trim()
+          : null,
+      oauthClientSecret: provider == SyncProviderType.googleDrive
+          ? oauthClientSecret.text.trim()
+          : null,
+      refreshToken: (provider == SyncProviderType.googleDrive ||
+              provider == SyncProviderType.oneDrive)
+          ? oauthRefreshToken.text.trim()
+          : null,
+      tokenExpiresAt: (provider == SyncProviderType.googleDrive ||
+              provider == SyncProviderType.oneDrive)
+          ? _tokenExpiresAt
+          : null,
     );
     final repository = ref.read(vaultRepositoryProvider);
     await repository.saveSyncConnection(connection);
@@ -1389,7 +1454,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     bool saveConfiguration = false,
   }) async {
     if ((provider != SyncProviderType.githubGist &&
-            provider != SyncProviderType.s3) ||
+            provider != SyncProviderType.s3 &&
+            provider != SyncProviderType.googleDrive &&
+            provider != SyncProviderType.oneDrive) ||
         providerSecret.text.isEmpty) {
       return;
     }
@@ -1490,6 +1557,160 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       });
     }
     _message('已退出 GitHub');
+  }
+
+  Widget _buildOAuthCloudSection({
+    required bool isGoogle,
+    required StateSetter setPageState,
+  }) {
+    final serviceName = isGoogle ? 'Google Drive' : 'OneDrive';
+    final defaultClientId = isGoogle
+        ? CloudOAuthService.defaultGoogleClientId
+        : CloudOAuthService.defaultOneDriveClientId;
+    final connected = providerSecret.text.isNotEmpty;
+    return Column(
+      children: [
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: CircleAvatar(
+            child: Icon(connected ? Icons.check : Icons.login),
+          ),
+          title: LText(connected ? '已连接 $serviceName' : '尚未登录 $serviceName'),
+          subtitle: LText(
+            _githubUser != null && _githubUser!.isNotEmpty
+                ? '$_githubUser · 应用专属目录同步'
+                : '登录后自动同步应用专属目录中的 netcatty-vault.json',
+          ),
+        ),
+        TextField(
+          controller: oauthClientId,
+          decoration: LInputDecoration(
+            labelText: '$serviceName Client ID',
+            hintText: defaultClientId.isNotEmpty
+                ? '留空将使用内置 Client ID'
+                : '填写 OAuth 2.0 Client ID',
+          ),
+        ),
+        if (isGoogle) ...[
+          const SizedBox(height: 10),
+          TextField(
+            controller: oauthClientSecret,
+            obscureText: true,
+            decoration: LInputDecoration(
+              labelText: 'Google Client Secret（可选）',
+            ),
+          ),
+        ],
+        const SizedBox(height: 10),
+        SizedBox(
+          width: double.infinity,
+          child: !connected
+              ? FilledButton.icon(
+                  onPressed: _busy
+                      ? null
+                      : () async {
+                          await _connectOAuthCloud(isGoogle: isGoogle);
+                          if (mounted) setPageState(() {});
+                        },
+                  icon: const Icon(Icons.login),
+                  label: LText('登录 $serviceName'),
+                )
+              : OutlinedButton.icon(
+                  onPressed: _busy
+                      ? null
+                      : () async {
+                          await _logoutOAuthCloud(isGoogle: isGoogle);
+                          if (mounted) setPageState(() {});
+                        },
+                  icon: const Icon(Icons.logout),
+                  label: LText('退出 $serviceName'),
+                ),
+        ),
+        const SizedBox(height: 10),
+        _syncVersionsCard(),
+        ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          title: const LText('手动配置（Token / 文件 ID）'),
+          children: [
+            TextField(
+              controller: providerSecret,
+              obscureText: true,
+              onChanged: (_) => setPageState(() {}),
+              decoration: LInputDecoration(labelText: 'Access Token'),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: oauthRefreshToken,
+              obscureText: true,
+              decoration: LInputDecoration(labelText: 'Refresh Token（可选）'),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: resourceId,
+              decoration: LInputDecoration(labelText: '云端文件 ID（可选，自动发现）'),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Future<void> _connectOAuthCloud({required bool isGoogle}) async {
+    final serviceName = isGoogle ? 'Google Drive' : 'OneDrive';
+    setState(() => _busy = true);
+    try {
+      final auth = CloudOAuthService(client: ref.read(httpClientProvider));
+      final clientId = oauthClientId.text.trim().isNotEmpty
+          ? oauthClientId.text.trim()
+          : (isGoogle
+              ? CloudOAuthService.defaultGoogleClientId
+              : CloudOAuthService.defaultOneDriveClientId);
+      final clientSecret = oauthClientSecret.text.trim().isNotEmpty
+          ? oauthClientSecret.text.trim()
+          : CloudOAuthService.defaultGoogleClientSecret;
+      final tokens = isGoogle
+          ? await auth.authorizeGoogle(
+              clientId: clientId,
+              clientSecret: clientSecret,
+            )
+          : await auth.authorizeOneDrive(clientId: clientId);
+      if (!mounted) return;
+      providerSecret.text = tokens.accessToken;
+      if (tokens.refreshToken != null && tokens.refreshToken!.isNotEmpty) {
+        oauthRefreshToken.text = tokens.refreshToken!;
+      }
+      _tokenExpiresAt = tokens.expiresAt;
+      _githubUser = tokens.accountName;
+      resourceId.clear();
+      await _saveSync();
+      if (mounted) setState(() {});
+      if (masterPassword.text.isNotEmpty) {
+        await _refreshSyncVersions();
+      }
+      _message('$serviceName 登录成功');
+    } catch (error) {
+      _message('$error');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _logoutOAuthCloud({required bool isGoogle}) async {
+    final serviceName = isGoogle ? 'Google Drive' : 'OneDrive';
+    providerSecret.clear();
+    oauthRefreshToken.clear();
+    resourceId.clear();
+    _tokenExpiresAt = null;
+    _githubUser = null;
+    await _saveSync();
+    if (mounted) {
+      setState(() {
+        _syncVersions = null;
+        _syncVersionsError = null;
+      });
+    }
+    _message('已退出 $serviceName');
   }
 
   Future<void> _sync({bool confirmShrink = false}) async {
@@ -1730,25 +1951,4 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       ).showSnackBar(SnackBar(content: LText(value)));
     }
   }
-}
-
-class _AdaptiveSyncProviderLabel extends StatelessWidget {
-  const _AdaptiveSyncProviderLabel(this.label);
-
-  final String label;
-
-  @override
-  Widget build(BuildContext context) => SizedBox(
-        width: 48,
-        height: 24,
-        child: FittedBox(
-          fit: BoxFit.scaleDown,
-          child: LText(
-            label,
-            maxLines: 1,
-            softWrap: false,
-            overflow: TextOverflow.visible,
-          ),
-        ),
-      );
 }

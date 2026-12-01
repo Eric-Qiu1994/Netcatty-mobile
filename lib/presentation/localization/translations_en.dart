@@ -2,6 +2,55 @@ const englishTranslations = <String, String>{
   '打开': 'Open',
   '完成': 'Done',
   '切换': 'Switch',
+  '请先填写 Google OAuth Client ID': 'Please enter a Google OAuth Client ID first',
+  '请先填写 OneDrive OAuth Client ID':
+      'Please enter an OneDrive OAuth Client ID first',
+  'OAuth 回调校验失败': 'OAuth callback verification failed',
+  '无法打开系统浏览器进行 OAuth 授权':
+      'Unable to open system browser for OAuth authorization',
+  'OAuth 授权超时': 'OAuth authorization timed out',
+  'Google 令牌交换': 'Google token exchange',
+  'Google 令牌刷新': 'Google token refresh',
+  'OneDrive 令牌交换': 'OneDrive token exchange',
+  'OneDrive 令牌刷新': 'OneDrive token refresh',
+  r'$label失败：授权已过期或被撤销，请重新登录':
+      r'$label failed: authorization expired or revoked, please sign in again',
+  r'$label响应缺少 access_token': r'$label response is missing access_token',
+  r'读取 Google 账号信息失败 (${response.statusCode})':
+      r'Failed to load Google account info (${response.statusCode})',
+  r'读取 OneDrive 账号信息失败 (${response.statusCode})':
+      r'Failed to load OneDrive account info (${response.statusCode})',
+  '请先登录 Google Drive': 'Please sign in to Google Drive first',
+  '请先登录 OneDrive': 'Please sign in to OneDrive first',
+  'Google Drive 登录已过期，请重新登录':
+      'Google Drive session expired, please sign in again',
+  'OneDrive 登录已过期，请重新登录': 'OneDrive session expired, please sign in again',
+  '缺少 Google OAuth Client ID，无法刷新令牌':
+      'Missing Google OAuth Client ID to refresh token',
+  '缺少 OneDrive OAuth Client ID，无法刷新令牌':
+      'Missing OneDrive OAuth Client ID to refresh token',
+  'Google Drive API 未启用或权限不足 (403)':
+      'Google Drive API not enabled or insufficient permissions (403)',
+  r'Google Drive 查询失败 (${response.statusCode})':
+      r'Google Drive query failed (${response.statusCode})',
+  '登录 Google Drive 后查看同步版本': 'Sign in to Google Drive to check sync versions',
+  '登录 OneDrive 后查看同步版本': 'Sign in to OneDrive to check sync versions',
+  r'$_githubUser · 应用专属目录同步': r'$_githubUser · App folder sync',
+  '登录后自动同步应用专属目录中的 netcatty-vault.json':
+      'Automatically sync netcatty-vault.json in app folder after sign-in',
+  '留空将使用内置 Client ID': 'Leave empty to use built-in Client ID',
+  '填写 OAuth 2.0 Client ID': 'Enter OAuth 2.0 Client ID',
+  'Google Client Secret（可选）': 'Google Client Secret (optional)',
+  '手动配置（Token / 文件 ID）': 'Manual configuration (Token / File ID)',
+  'Refresh Token（可选）': 'Refresh Token (optional)',
+  '云端文件 ID（可选，自动发现）': 'Cloud file ID (optional, auto-discovered)',
+  r'退出 $serviceName': r'Sign out of $serviceName',
+  r'已退出 $serviceName': r'Signed out of $serviceName',
+  r'已连接 $serviceName': r'Connected to $serviceName',
+  r'尚未登录 $serviceName': r'Not signed in to $serviceName',
+  r'登录 $serviceName': r'Sign in to $serviceName',
+  r'$serviceName Client ID': r'$serviceName Client ID',
+  r'$serviceName 登录成功': r'Signed in to $serviceName',
   '缺少可信同步基线，无法安全合并本地数据与云端 v2 保险库。请先导出本地备份，并在桌面端确认数据后重试；本次未写入云端':
       'No trusted sync baseline is available to safely merge local data with this v2 vault. Export a local backup and reconcile on desktop before retrying. Nothing was written to the cloud',
   '确认大量删除': 'Confirm bulk deletion',
@@ -1431,4 +1480,53 @@ const englishReplacements = <(String, String)>[
     'Current network is IPv4-only and the target domain has no IPv4 address'
   ),
   ('·', ' · '),
+  (
+    '请先填写 Google OAuth Client ID',
+    'Please enter a Google OAuth Client ID first'
+  ),
+  (
+    '请先填写 OneDrive OAuth Client ID',
+    'Please enter an OneDrive OAuth Client ID first'
+  ),
+  ('OAuth 回调校验失败', 'OAuth callback verification failed'),
+  (
+    '无法打开系统浏览器进行 OAuth 授权',
+    'Unable to open system browser for OAuth authorization'
+  ),
+  ('OAuth 授权超时', 'OAuth authorization timed out'),
+  ('Google 令牌交换', 'Google token exchange'),
+  ('Google 令牌刷新', 'Google token refresh'),
+  ('OneDrive 令牌交换', 'OneDrive token exchange'),
+  ('OneDrive 令牌刷新', 'OneDrive token refresh'),
+  ('请先登录 Google Drive', 'Please sign in to Google Drive first'),
+  ('请先登录 OneDrive', 'Please sign in to OneDrive first'),
+  (
+    'Google Drive 登录已过期，请重新登录',
+    'Google Drive session expired, please sign in again'
+  ),
+  ('OneDrive 登录已过期，请重新登录', 'OneDrive session expired, please sign in again'),
+  (
+    '缺少 Google OAuth Client ID，无法刷新令牌',
+    'Missing Google OAuth Client ID to refresh token'
+  ),
+  (
+    '缺少 OneDrive OAuth Client ID，无法刷新令牌',
+    'Missing OneDrive OAuth Client ID to refresh token'
+  ),
+  (
+    'Google Drive API 未启用或权限不足 (403)',
+    'Google Drive API not enabled or insufficient permissions (403)'
+  ),
+  ('登录 Google Drive 后查看同步版本', 'Sign in to Google Drive to check sync versions'),
+  ('登录 OneDrive 后查看同步版本', 'Sign in to OneDrive to check sync versions'),
+  (
+    '登录后自动同步应用专属目录中的 netcatty-vault.json',
+    'Automatically sync netcatty-vault.json in app folder after sign-in'
+  ),
+  ('留空将使用内置 Client ID', 'Leave empty to use built-in Client ID'),
+  ('填写 OAuth 2.0 Client ID', 'Enter OAuth 2.0 Client ID'),
+  ('Google Client Secret（可选）', 'Google Client Secret (optional)'),
+  ('手动配置（Token / 文件 ID）', 'Manual configuration (Token / File ID)'),
+  ('Refresh Token（可选）', 'Refresh Token (optional)'),
+  ('云端文件 ID（可选，自动发现）', 'Cloud file ID (optional, auto-discovered)'),
 ];

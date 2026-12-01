@@ -1,4 +1,4 @@
-enum SyncProviderType { webdav, githubGist, s3 }
+enum SyncProviderType { webdav, githubGist, s3, googleDrive, oneDrive }
 
 const minTerminalFontSize = 6.0;
 const maxTerminalFontSize = 24.0;
@@ -385,6 +385,10 @@ class SyncConnection {
     this.prefix,
     this.forcePathStyle = true,
     this.allowInsecure = false,
+    this.oauthClientId,
+    this.oauthClientSecret,
+    this.refreshToken,
+    this.tokenExpiresAt,
   });
 
   factory SyncConnection.fromJson(Map<String, dynamic> json) => SyncConnection(
@@ -401,6 +405,8 @@ class SyncConnection {
         prefix: json['prefix']?.toString(),
         forcePathStyle: json['forcePathStyle'] as bool? ?? true,
         allowInsecure: json['allowInsecure'] as bool? ?? false,
+        oauthClientId: json['oauthClientId']?.toString(),
+        tokenExpiresAt: (json['tokenExpiresAt'] as num?)?.toInt(),
       );
 
   final SyncProviderType type;
@@ -415,6 +421,10 @@ class SyncConnection {
   final String? prefix;
   final bool forcePathStyle;
   final bool allowInsecure;
+  final String? oauthClientId;
+  final String? oauthClientSecret;
+  final String? refreshToken;
+  final int? tokenExpiresAt;
 
   SyncConnection copyWith({
     SyncProviderType? type,
@@ -429,6 +439,10 @@ class SyncConnection {
     String? prefix,
     bool? forcePathStyle,
     bool? allowInsecure,
+    String? oauthClientId,
+    String? oauthClientSecret,
+    String? refreshToken,
+    int? tokenExpiresAt,
   }) =>
       SyncConnection(
         type: type ?? this.type,
@@ -443,6 +457,10 @@ class SyncConnection {
         prefix: prefix ?? this.prefix,
         forcePathStyle: forcePathStyle ?? this.forcePathStyle,
         allowInsecure: allowInsecure ?? this.allowInsecure,
+        oauthClientId: oauthClientId ?? this.oauthClientId,
+        oauthClientSecret: oauthClientSecret ?? this.oauthClientSecret,
+        refreshToken: refreshToken ?? this.refreshToken,
+        tokenExpiresAt: tokenExpiresAt ?? this.tokenExpiresAt,
       );
 
   Map<String, dynamic> toJson() => {
@@ -456,6 +474,9 @@ class SyncConnection {
         'prefix': prefix,
         'forcePathStyle': forcePathStyle,
         'allowInsecure': allowInsecure,
+        if (oauthClientId != null && oauthClientId!.isNotEmpty)
+          'oauthClientId': oauthClientId,
+        if (tokenExpiresAt != null) 'tokenExpiresAt': tokenExpiresAt,
       };
 }
 
