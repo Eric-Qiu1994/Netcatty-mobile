@@ -385,6 +385,10 @@ class SshService {
     HostProfile host,
     List<ProxyProfile> profiles,
   ) {
+    if (host.data['proxyDisabled'] == true ||
+        host.data['directProxy'] == true) {
+      return null;
+    }
     final profileId = host.proxyProfileId;
     if (profileId != null && profileId.isNotEmpty) {
       for (final profile in profiles) {
@@ -794,6 +798,10 @@ HostProfile resolveHostWithGroupDefaults(
   if (chain.isEmpty) return host;
 
   final merged = Map<String, dynamic>.from(host.data);
+  var hasProxy = (merged['proxyProfileId']?.toString().isNotEmpty ?? false) ||
+      merged['proxyConfig'] is Map;
+  var isDirectProxy =
+      merged['proxyDisabled'] == true || merged['directProxy'] == true;
   final protocolConfigKey = switch (host.protocol) {
     HostProtocol.rdp => 'rdpConfig',
     HostProtocol.vnc => 'vncConfig',
@@ -843,17 +851,20 @@ HostProfile resolveHostWithGroupDefaults(
         (cfg['identityFileId'] as String).isNotEmpty) {
       merged['identityFileId'] = cfg['identityFileId'];
     }
-    final hasProxy =
-        (merged['proxyProfileId']?.toString().isNotEmpty ?? false) ||
-            merged['proxyConfig'] is Map;
-    if (!hasProxy && merged['proxyDisabled'] != true) {
-      if (cfg['proxyProfileId'] is String &&
+    if (!hasProxy && !isDirectProxy) {
+      if (cfg['directProxy'] == true || cfg['proxyDisabled'] == true) {
+        merged['proxyDisabled'] = true;
+        merged['directProxy'] = true;
+        isDirectProxy = true;
+      } else if (cfg['proxyProfileId'] is String &&
           (cfg['proxyProfileId'] as String).isNotEmpty) {
         merged['proxyProfileId'] = cfg['proxyProfileId'];
+        hasProxy = true;
       } else if (cfg['proxyConfig'] is Map) {
         merged['proxyConfig'] = Map<String, dynamic>.from(
           cfg['proxyConfig'] as Map,
         );
+        hasProxy = true;
       }
     }
   }

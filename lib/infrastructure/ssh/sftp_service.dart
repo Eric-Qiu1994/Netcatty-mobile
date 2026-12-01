@@ -158,10 +158,13 @@ class SftpService extends FileTransferService {
     } else {
       // Never reinterpret the phone's private routes on a different machine.
       final host = target.session.host;
-      if ((host.proxyProfileId?.isNotEmpty ?? false) ||
-          host.hostChainIds.isNotEmpty ||
-          (host.data['proxyConfig'] is Map &&
-              (host.data['proxyConfig'] as Map).isNotEmpty)) {
+      final directProxy = host.data['proxyDisabled'] == true ||
+          host.data['directProxy'] == true;
+      if ((!directProxy &&
+              ((host.proxyProfileId?.isNotEmpty ?? false) ||
+                  (host.data['proxyConfig'] is Map &&
+                      (host.data['proxyConfig'] as Map).isNotEmpty))) ||
+          host.hostChainIds.isNotEmpty) {
         throw UnsupportedError(
             'Phone proxy/jump-host routes require phone relay');
       }

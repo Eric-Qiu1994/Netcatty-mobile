@@ -108,4 +108,48 @@ void main() {
     expect(resolvedVnc.password, 'vnc-secret');
     expect(resolvedVnc.port, 5901);
   });
+
+  test('resolveHostWithGroupDefaults allows Direct (no proxy) on groups', () {
+    final host = HostProfile({
+      'id': 'h5',
+      'label': 'Local',
+      'hostname': '10.0.0.5',
+      'group': 'corp/local/lab',
+    });
+    final childDirectExtras = <String, dynamic>{
+      'groupConfigs': [
+        {'path': 'corp', 'proxyProfileId': 'corp-proxy'},
+        {'path': 'corp/local', 'directProxy': true},
+      ],
+    };
+    final resolvedDirect =
+        resolveHostWithGroupDefaults(host, childDirectExtras);
+    expect(resolvedDirect.data['directProxy'], true);
+    expect(resolvedDirect.data['proxyDisabled'], true);
+    expect(resolvedDirect.proxyProfileId, isNull);
+
+    final childProxyExtras = <String, dynamic>{
+      'groupConfigs': [
+        {'path': 'corp', 'directProxy': true},
+        {'path': 'corp/local', 'proxyProfileId': 'local-proxy'},
+      ],
+    };
+    final resolvedProxy = resolveHostWithGroupDefaults(host, childProxyExtras);
+    expect(resolvedProxy.proxyProfileId, 'local-proxy');
+    expect(resolvedProxy.data['directProxy'], isNull);
+
+    final sameGroupExtras = <String, dynamic>{
+      'groupConfigs': [
+        {
+          'path': 'corp',
+          'directProxy': true,
+          'proxyProfileId': 'corp-proxy',
+        },
+      ],
+    };
+    final resolvedSameGroup =
+        resolveHostWithGroupDefaults(host, sameGroupExtras);
+    expect(resolvedSameGroup.data['directProxy'], true);
+    expect(resolvedSameGroup.proxyProfileId, isNull);
+  });
 }
