@@ -31,6 +31,143 @@ Netcatty 的 Android / iOS 移动端实现：一个面向服务器管理、SSH �
 - **高度可定制**：网格、列表、树形三种主机视图，浅色/深色主题库，命令片段、可排序的终端快捷键，以及支持全局/仅终端范围、不透明度和九宫格对齐的自定义背景图片。
 - **内置更新检查**：设置页自动比较当前应用版本与 GitHub 最新正式 Release，发现新版本后可直接前往下载页面。
 
+## Google Drive
+> 整个过程约 5–10 分钟，全部在免费额度内完成，无需绑定信用卡。
+
+---
+
+## 一、创建项目并启用 Google Drive API
+
+1. 打开 [Google Cloud Console](https://console.cloud.google.com/) 并登录 Google 账号。
+2. 在顶部**项目选择器**中点击 **新建项目**（例如命名为 `Netcatty Sync`），创建后**选中该项目**。
+3. 在左侧菜单进入 **API 和服务 → 库**（APIs & Services → Library）。
+4. 搜索 **Google Drive API**，点击 **启用**（Enable）。
+
+> 💡 若项目选择器中已有可用项目，也可以直接选中它，跳过新建步骤。
+
+---
+
+## 二、配置 OAuth 同意屏幕
+
+> 新版控制台中该页面位于 **Google Auth Platform → Branding / Audience / Data Access**；
+> 旧版路径为 **API 和服务 → OAuth 同意屏幕**，两者内容一致。
+
+1. **用户类型**选择 **外部**（External）。
+2. 填写**应用名称**（如 `Netcatty`）与**联系邮箱**，保存并继续。
+3. 在 **数据访问权限 / 范围（Scopes）** 中添加以下权限：
+
+   | 权限（Scope） | 用途 |
+   | --- | --- |
+   | `https://www.googleapis.com/auth/drive.appdata` | 仅读写应用专属隐藏目录，不访问网盘中的其他文件 |
+   | `https://www.googleapis.com/auth/userinfo.profile` | 读取账号基本信息（头像、昵称） |
+   | `https://www.googleapis.com/auth/userinfo.email` | 读取账号邮箱，用于识别同步账户 |
+
+4. 在 **受众 / 测试用户（Test users）** 中点击 **Add users**，把**你自己的 Google 邮箱**加入列表。
+
+> ⚠️ **重要**：应用处于「测试」状态时，**只有测试用户列表中的账号才能完成登录**。
+> 其他账号会看到「访问被阻止（Access blocked）」错误。
+
+---
+
+## 三、创建 OAuth 2.0 Client ID
+
+1. 进入 **API 和服务 → 凭据**（Credentials），或 **Google Auth Platform → Clients**。
+2. 点击顶部 **+ 创建凭据 → OAuth 客户端 ID**（Create Credentials → OAuth client ID）。
+3. **应用类型**选择 **桌面应用**（Desktop app）。
+
+   > 🔑 **为什么必须选「桌面应用」？**
+   > Google 对桌面应用类型的 Client ID 原生支持任意端口的环回回调
+   > `http://127.0.0.1:<port>/callback`，**无需提前固定端口号**，也无需手动登记重定向 URI。
+
+4. 填写**名称**（如 `Netcatty Mobile`），点击 **创建**。
+5. 创建完成后会弹出窗口，显示并请妥善保存以下信息：
+
+   | 字段 | 示例 |
+   | --- | --- |
+   | 客户端 ID（Client ID） | `1234567890-xxxxxxxx.apps.googleusercontent.com` |
+   | 客户端密钥（Client Secret） | `GOCSPX-xxxxxxxxxxxxxxxx` |
+
+> 📌 Client Secret 可随时在「凭据」页面重新查看或重置，但**不要泄露给他人**。
+
+---
+
+## 四、在 Netcatty Mobile 中使用
+
+1. 打开 **设置 → 云同步**。
+2. 横向滑动，选择 **Google Drive**。
+3. 点击 **登录 Google Drive 账户**。
+4. 在弹窗中填入上一步复制的 **Client ID**。
+   - 如有 **Client Secret**，可展开底部 **「高级与手动配置」** 一并填入。
+   - 部分桌面应用凭据**需要同时提供 Client Secret** 才能完成令牌交换。
+5. 点击 **前往浏览器授权**。
+6. 在浏览器中登录 Google 账号并同意授权；浏览器跳回本地并提示成功后，**返回 App** 即可自动开始同步。
+
+> ✅ 授权只需完成一次，之后令牌会自动刷新，无需重复登录。
+
+---
+
+## 附录：配置 OneDrive 同步（可选）
+
+如需同时使用 OneDrive，请先获取 Microsoft 的应用程序（客户端）ID：
+
+1. 打开 [Microsoft Entra 管理中心](https://entra.microsoft.com/) → **应用注册**，新建应用。
+2. **账户类型**选择 **「个人 Microsoft 账户」**。
+3. 在 **平台** 中选择 **「移动和桌面应用程序」**。
+4. 添加重定向 URI：`http://127.0.0.1`（或 `http://localhost`）。
+5. 保存后，在应用概览页复制 **应用程序（客户端）ID**，填入 Netcatty Mobile 的 OneDrive 登录弹窗。
+
+---
+
+## 常见问题
+
+<details>
+<summary><b>登录时提示「访问被阻止 / Access blocked」</b></summary>
+
+应用仍处于测试状态，且当前账号不在测试用户列表中。
+请在 **Google Auth Platform → Audience → Test users** 中添加该邮箱后重试。
+</details>
+
+<details>
+<summary><b>提示 <code>redirect_uri_mismatch</code></b></summary>
+
+通常是 Client ID 的应用类型选错（例如选成了「Web 应用」）。
+请重新创建一个 **桌面应用（Desktop app）** 类型的 OAuth 客户端 ID。
+</details>
+
+<details>
+<summary><b>提示 <code>invalid_client</code> 或令牌交换失败</b></summary>
+
+确认 Client ID 与 Client Secret 一一对应，且完整复制、无多余空格。
+可尝试在「高级与手动配置」中补填 Client Secret。
+</details>
+
+<details>
+<summary><b>同步后在其他设备看不到数据</b></summary>
+
+`drive.appdata` 目录对用户不可见，也无法通过网页版 Google Drive 直接浏览。
+请确认多台设备登录的是**同一个 Google 账号**，且均使用**同一套 Client ID**。
+</details>
+
+<details>
+<summary><b>授权页面显示「Google 尚未验证此应用」</b></summary>
+
+自建凭据属于未验证应用，点击 **「高级」→「继续前往（不安全）」** 即可。
+你使用的是自己的凭据与数据，风险可控。
+</details>
+
+---
+
+## 安全说明
+
+- 应用仅申请 `drive.appdata` 权限，**无法读取、修改或删除**你网盘中的其他文件。
+- Client ID / Client Secret 由你自行保管；如怀疑泄露，可在凭据页面**重置 Client Secret** 并重新登录。
+- 撤销授权：访问 [Google 账号第三方访问权限](https://myaccount.google.com/permissions)，移除对应应用即可。
+- 删除云端数据：卸载应用前，可在 Netcatty Mobile 中执行「清除云端数据」，或在撤销授权后由 Google 回收 appdata 目录。
+
+---
+
+
+
 ## 特色功能预览
 
 ### 画中画终端
