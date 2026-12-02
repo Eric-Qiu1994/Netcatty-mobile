@@ -22,8 +22,11 @@ class SyncedVaultFile {
 }
 
 class NetcattyCrypto {
+  static const minIterations = 10000;
+  static const maxIterations = 5000000;
   static const iterations = 600000;
   static const saltLength = 32;
+  static const minSaltLength = 16;
   static const ivLength = 12;
   static const tagLength = 16;
 
@@ -33,16 +36,26 @@ class NetcattyCrypto {
     bits: 256,
   );
   static final _aes = AesGcm.with256bits();
+  static final _sha256 = Sha256();
   static final _keyCache = <String, List<int>>{};
 
-  static Future<List<int>> _deriveOrCachedKey(
+  static void clearKeyCache() => _keyCache.clear();
+
+  static Future<List<int>> _deriveKey(
     String password,
     Uint8List salt,
-    int kdfIterations,
-  ) async {
-    final cacheKey = '$password|${base64Encode(salt)}|$kdfIterations';
-    final cached = _keyCache[cacheKey];
-    if (cached != null) return cached;
+    int kdfIterations, {
+    bool useCache = false,
+  }) async {
+    String? cacheKey;
+    if (useCache) {
+      final hash = await _sha256.hash(
+        utf8.encode('$password|${base64Encode(salt)}|$kdfIterations'),
+      );
+      cacheKey = base64Encode(hash.bytes);
+      final cached = _keyCache[cacheKey];
+      if (cached != null) return cached;
+    }
     final derived = await Isolate.run(() async {
       final kdf = kdfIterations == iterations
           ? _pbkdf2
@@ -57,10 +70,12 @@ class NetcattyCrypto {
       );
       return key.extractBytes();
     });
-    if (_keyCache.length >= 8) {
-      _keyCache.remove(_keyCache.keys.first);
+    if (cacheKey != null) {
+      if (_keyCache.length >= 8) {
+        _keyCache.remove(_keyCache.keys.first);
+      }
+      _keyCache[cacheKey] = derived;
     }
-    _keyCache[cacheKey] = derived;
     return derived;
   }
 
@@ -79,7 +94,7 @@ class NetcattyCrypto {
     final iv = Uint8List.fromList(
       List<int>.generate(ivLength, (_) => random.nextInt(256)),
     );
-    final keyBytes = await _deriveOrCachedKey(password, salt, iterations);
+    final keyBytes = await _deriveKey(password, salt, iterations);
     final convergent = vault.extras['convergentSync'];
     final isConvergentV2 = convergent is Map &&
         convergent['schemaVersion'] == 2 &&
@@ -123,12 +138,23 @@ class NetcattyCrypto {
     final salt = base64Decode(file.meta['salt'] as String);
     final iv = base64Decode(file.meta['iv'] as String);
     final body = base64Decode(file.payload);
+    if (salt.length < minSaltLength || iv.length != ivLength) {
+      throw const FormatException('Invalid encryption salt or IV length');
+    }
     if (body.length <= tagLength) {
       throw const FormatException('Encrypted payload is truncated');
     }
     final kdfIterations =
         (file.meta['kdfIterations'] as num?)?.toInt() ?? iterations;
-    final keyBytes = await _deriveOrCachedKey(password, salt, kdfIterations);
+    if (kdfIterations < minIterations || kdfIterations > maxIterations) {
+      throw const FormatException('Unsupported PBKDF2 iteration count');
+    }
+    final keyBytes = await _deriveKey(
+      password,
+      salt,
+      kdfIterations,
+      useCache: true,
+    );
     try {
       final decoded = await Isolate.run(() async {
         final box = SecretBox(

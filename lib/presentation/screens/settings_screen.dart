@@ -136,11 +136,30 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     super.dispose();
   }
 
+  VoidCallback? _refreshCloudSyncPage;
+  bool _inCloudSyncRefresh = false;
+
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    final refresh = _refreshCloudSyncPage;
+    if (refresh != null && !_inCloudSyncRefresh) {
+      _inCloudSyncRefresh = true;
+      try {
+        refresh();
+      } finally {
+        _inCloudSyncRefresh = false;
+      }
+    }
+  }
+
   Future<void> _load() async {
     final repository = ref.read(vaultRepositoryProvider);
     final sync = await repository.loadSyncConnection();
     final allConnections = await repository.loadAllSyncConnections();
     final settings = await repository.loadSettings();
+    final savedMasterPassword = await repository.readMasterPassword() ?? '';
+    if (!mounted) return;
     final initialProvider = sync?.type ?? SyncProviderType.webdav;
     _providerConnections = Map<SyncProviderType, SyncConnection>.from(
       allConnections,
@@ -149,7 +168,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       initialProvider,
       sync ?? _providerConnections[initialProvider],
     );
-    masterPassword.text = await repository.readMasterPassword() ?? '';
+    masterPassword.text = savedMasterPassword;
     autoSyncEnabled = settings.autoSyncEnabled;
     themeMode = settings.themeMode;
     uiThemeId = settings.uiThemeId;
@@ -1059,25 +1078,30 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   Future<void> _openCloudSyncPage(AutoSyncState initialAutoSyncState) async {
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (context) => Consumer(
-          builder: (context, ref, _) {
-            final autoSyncState = ref.watch(autoSyncControllerProvider);
-            final syncScale = compactnessScale(syncCompactness);
-            final media = MediaQuery.of(context);
-            return MediaQuery(
-              data: media.copyWith(
-                textScaler: TextScaler.linear(syncFontSize / 14.0),
-              ),
-              child: Theme(
-                data: Theme.of(context).copyWith(
-                  visualDensity: _visualDensityFor(syncCompactness),
-                  listTileTheme: _listTileThemeFor(syncCompactness),
-                  inputDecorationTheme: _inputThemeFor(syncCompactness),
+    try {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (context) => Consumer(
+            builder: (context, ref, _) {
+              final autoSyncState = ref.watch(autoSyncControllerProvider);
+              final syncScale = compactnessScale(syncCompactness);
+              final media = MediaQuery.of(context);
+              return MediaQuery(
+                data: media.copyWith(
+                  textScaler: TextScaler.linear(syncFontSize / 14.0),
                 ),
-                child: StatefulBuilder(
-                  builder: (context, setPageState) => Scaffold(
+                child: Theme(
+                  data: Theme.of(context).copyWith(
+                    visualDensity: _visualDensityFor(syncCompactness),
+                    listTileTheme: _listTileThemeFor(syncCompactness),
+                    inputDecorationTheme: _inputThemeFor(syncCompactness),
+                  ),
+                  child: StatefulBuilder(
+                    builder: (context, setPageState) {
+                      _refreshCloudSyncPage = () {
+                        if (context.mounted) setPageState(() {});
+                      };
+                      return Scaffold(
                     appBar: AppBar(title: const LText('云同步')),
                     body: ListView(
                       padding: EdgeInsets.all(16 * syncScale),
@@ -1416,14 +1440,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         ),
                       ],
                     ),
-                  ),
-                ),
+                  );
+                },
               ),
-            );
-          },
-        ),
+            ),
+          );
+        },
       ),
-    );
+    ),
+  );
+    } finally {
+      _refreshCloudSyncPage = null;
+    }
   }
 
   Widget _syncVersionsCard() {
@@ -1851,7 +1879,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ? null
                       : () async {
                           await _connectOAuthCloud(isGoogle: isGoogle);
-                          if (mounted) setPageState(() {});
+                          _refreshCloudSyncPage?.call();
                         },
                   icon: const Icon(Icons.login),
                   label: LText('登录 $serviceName 账户'),
@@ -1861,7 +1889,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ? null
                       : () async {
                           await _logoutOAuthCloud(isGoogle: isGoogle);
-                          if (mounted) setPageState(() {});
+                          _refreshCloudSyncPage?.call();
                         },
                   icon: const Icon(Icons.logout),
                   label: LText('退出 $serviceName'),
@@ -2327,10 +2355,36 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     if (result == null) return;
     try {
       final file = result.files.single;
+      if (file.bytes == null && file.path == null) return;
       final bytes = file.bytes ?? await File(file.path!).readAsBytes();
       final vault = VaultData.fromJson(
         jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>,
       );
+      if (!mounted) return;
+      final current = ref.read(vaultControllerProvider).data;
+      final confirmed = await showDialog<bool>(
+            context: context,
+            builder: (dialogContext) => AlertDialog(
+              icon: const Icon(Icons.warning_amber_outlined),
+              title: const LText('确认覆盖本地保险箱？'),
+              content: LText(
+                '将导入 ${vault.hosts.length} 台主机、${vault.keys.length} 个私钥和 ${vault.snippets.length} 条命令片段。\n'
+                '这会替换当前本地全部数据（现有 ${current?.hosts.length ?? 0} 台主机、${current?.keys.length ?? 0} 个私钥），且无法撤销。',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext, false),
+                  child: const LText('取消'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(dialogContext, true),
+                  child: const LText('确认导入'),
+                ),
+              ],
+            ),
+          ) ??
+          false;
+      if (!confirmed || !mounted) return;
       await ref.read(vaultControllerProvider.notifier).replace(vault);
       _message('已导入 ${vault.hosts.length} 台主机');
     } catch (error) {

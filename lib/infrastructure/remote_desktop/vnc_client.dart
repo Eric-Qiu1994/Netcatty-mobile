@@ -39,99 +39,117 @@ class VncClient {
     _reader = StreamIterator<Uint8List>(socket);
 
     try {
-      final serverVersion = ascii.decode(await _readExact(12));
-      if (!serverVersion.startsWith('RFB ')) {
-        throw FormatException('无效的 VNC 服务握手：$serverVersion');
-      }
-      final minor = int.tryParse(serverVersion.substring(8, 11)) ?? 3;
-      final use38 = minor >= 8;
-      socket.add(ascii.encode(use38 ? 'RFB 003.008\n' : 'RFB 003.003\n'));
-      await socket.flush();
-
-      if (use38) {
-        final count = (await _readExact(1)).first;
-        if (count == 0) {
-          final reason = await _readReason();
-          throw SocketException('VNC 服务器拒绝连接：$reason');
-        }
-        final types = await _readExact(count);
-        if (types.contains(1) && (password == null || password!.isEmpty)) {
-          socket.add([1]);
-          await socket.flush();
-          await _checkSecurityResult();
-        } else if (types.contains(2)) {
-          socket.add([2]);
-          await socket.flush();
-          await _performVncAuth(socket);
-          await _checkSecurityResult();
-        } else if (types.contains(1)) {
-          socket.add([1]);
-          await socket.flush();
-          await _checkSecurityResult();
-        } else {
-          throw SocketException('不支持的 VNC 认证方式：${types.join(", ")}');
-        }
-      } else {
-        final secType = _readUint32(await _readExact(4), 0);
-        if (secType == 0) {
-          final reason = await _readReason();
-          throw SocketException('VNC 服务器拒绝连接：$reason');
-        } else if (secType == 2) {
-          await _performVncAuth(socket);
-          await _checkSecurityResult();
-        } else if (secType != 1) {
-          throw SocketException('不支持的 VNC 安全类型：$secType');
-        }
-      }
-
-      // ClientInit (shared = 1)
-      socket.add([1]);
-      await socket.flush();
-
-      // ServerInit
-      final initHeader = await _readExact(24);
-      width = _readUint16(initHeader, 0);
-      height = _readUint16(initHeader, 2);
-      final nameLength = _readUint32(initHeader, 20);
-      desktopName = nameLength > 0
-          ? utf8.decode(await _readExact(nameLength), allowMalformed: true)
-          : host;
-      if (width <= 0 || height <= 0) {
-        throw const FormatException('VNC 服务器返回了无效的屏幕尺寸');
-      }
-      _rgba = Uint8List(width * height * 4);
-
-      // SetPixelFormat: 32bpp, depth 24, little-endian, true-color, RGBA8888
-      socket.add([
-        0, 0, 0, 0, // message-type 0 + padding
-        32, // bits-per-pixel
-        24, // depth
-        0, // big-endian = 0 (little-endian)
-        1, // true-color = 1
-        0, 255, // red-max = 255
-        0, 255, // green-max = 255
-        0, 255, // blue-max = 255
-        0, // red-shift = 0
-        8, // green-shift = 8
-        16, // blue-shift = 16
-        0, 0, 0, // padding
-      ]);
-
-      // SetEncodings: CopyRect (1), Raw (0)
-      socket.add([
-        2, 0, // message-type 2 + padding
-        0, 2, // 2 encodings
-        0, 0, 0, 1, // CopyRect
-        0, 0, 0, 0, // Raw
-      ]);
-      await socket.flush();
-
+      await _handshake(socket).timeout(timeout);
       unawaited(_readLoop());
       requestFramebufferUpdate(incremental: false);
     } catch (_) {
       await close();
       rethrow;
     }
+  }
+
+  static const _maxDesktopNameBytes = 4096;
+  static const _maxFramebufferDimension = 8192;
+  static const _maxFramebufferPixels = 33554432; // 32 MP
+  static const _maxCutTextBytes = 1024 * 1024;
+
+  Future<void> _handshake(Socket socket) async {
+    final serverVersion = ascii.decode(await _readExact(12));
+    if (!serverVersion.startsWith('RFB ')) {
+      throw FormatException('无效的 VNC 服务握手：$serverVersion');
+    }
+    final minor = int.tryParse(serverVersion.substring(8, 11)) ?? 3;
+    final use38 = minor >= 8;
+    socket.add(ascii.encode(use38 ? 'RFB 003.008\n' : 'RFB 003.003\n'));
+    await socket.flush();
+
+    final hasPassword = password != null && password!.isNotEmpty;
+    if (use38) {
+      final count = (await _readExact(1)).first;
+      if (count == 0) {
+        final reason = await _readReason();
+        throw SocketException('VNC 服务器拒绝连接：$reason');
+      }
+      final types = await _readExact(count);
+      if (types.contains(1) && !hasPassword) {
+        socket.add([1]);
+        await socket.flush();
+        await _checkSecurityResult();
+      } else if (types.contains(2)) {
+        socket.add([2]);
+        await socket.flush();
+        await _performVncAuth(socket);
+        await _checkSecurityResult();
+      } else if (types.contains(1) && hasPassword) {
+        throw const SocketException('VNC 服务器未启用密码认证，已拒绝降级为无认证连接');
+      } else {
+        throw SocketException('不支持的 VNC 认证方式：${types.join(", ")}');
+      }
+    } else {
+      final secType = _readUint32(await _readExact(4), 0);
+      if (secType == 0) {
+        final reason = await _readReason();
+        throw SocketException('VNC 服务器拒绝连接：$reason');
+      } else if (secType == 2) {
+        await _performVncAuth(socket);
+        await _checkSecurityResult();
+      } else if (secType == 1) {
+        if (hasPassword) {
+          throw const SocketException('VNC 服务器未启用密码认证，已拒绝降级为无认证连接');
+        }
+      } else {
+        throw SocketException('不支持的 VNC 安全类型：$secType');
+      }
+    }
+
+    // ClientInit (shared = 1)
+    socket.add([1]);
+    await socket.flush();
+
+    // ServerInit
+    final initHeader = await _readExact(24);
+    width = _readUint16(initHeader, 0);
+    height = _readUint16(initHeader, 2);
+    final nameLength = _readUint32(initHeader, 20);
+    if (nameLength > _maxDesktopNameBytes) {
+      throw FormatException('VNC 桌面名称长度超出限制：$nameLength');
+    }
+    desktopName = nameLength > 0
+        ? utf8.decode(await _readExact(nameLength), allowMalformed: true)
+        : host;
+    if (width <= 0 ||
+        height <= 0 ||
+        width > _maxFramebufferDimension ||
+        height > _maxFramebufferDimension ||
+        width * height > _maxFramebufferPixels) {
+      throw FormatException('VNC 服务器返回了无效或过大的屏幕尺寸：${width}x$height');
+    }
+    _rgba = Uint8List(width * height * 4);
+
+    // SetPixelFormat: 32bpp, depth 24, little-endian, true-color, RGBA8888
+    socket.add([
+      0, 0, 0, 0, // message-type 0 + padding
+      32, // bits-per-pixel
+      24, // depth
+      0, // big-endian = 0 (little-endian)
+      1, // true-color = 1
+      0, 255, // red-max = 255
+      0, 255, // green-max = 255
+      0, 255, // blue-max = 255
+      0, // red-shift = 0
+      8, // green-shift = 8
+      16, // blue-shift = 16
+      0, 0, 0, // padding
+    ]);
+
+    // SetEncodings: CopyRect (1), Raw (0)
+    socket.add([
+      2, 0, // message-type 2 + padding
+      0, 2, // 2 encodings
+      0, 0, 0, 1, // CopyRect
+      0, 0, 0, 0, // Raw
+    ]);
+    await socket.flush();
   }
 
   Future<void> _performVncAuth(Socket socket) async {
@@ -173,7 +191,7 @@ class VncClient {
 
   void sendPointerEvent(int buttonMask, int x, int y) {
     final socket = _socket;
-    if (_closed || socket == null) return;
+    if (_closed || socket == null || width <= 0 || height <= 0) return;
     final cx = x.clamp(0, width - 1);
     final cy = y.clamp(0, height - 1);
     socket.add([
@@ -215,6 +233,9 @@ class VncClient {
               final ry = _readUint16(rect, 2);
               final rw = _readUint16(rect, 4);
               final rh = _readUint16(rect, 6);
+              if (rw > width || rh > height || rw * rh > width * height) {
+                throw FormatException('VNC 帧更新区域超出屏幕范围：${rw}x$rh');
+              }
               final encoding = _readInt32(rect, 8);
               if (encoding == 0) {
                 // Raw
@@ -243,10 +264,13 @@ class VncClient {
           case 3: // ServerCutText
             await _readExact(3);
             final len = _readUint32(await _readExact(4), 0);
+            if (len > _maxCutTextBytes) {
+              throw FormatException('VNC 剪贴板消息过大：$len');
+            }
             if (len > 0) await _readExact(len);
             break;
           default:
-            break;
+            throw FormatException('不支持的 VNC 服务端消息类型：$msgType');
         }
       }
     } on Object catch (error) {

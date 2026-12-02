@@ -84,10 +84,12 @@ class RenderEditorLineNumbers extends RenderProxyBox {
       // offsets, without iOS/Android-specific caret centering and pixel snaps.
       final y = origin.dy + caret.top - firstCaret.top;
       lineOffsets[number] = y;
-      painter.text = TextSpan(text: '$number', style: config.style);
-      painter.layout();
-      painter.paint(context.canvas,
-          offset + Offset(config.gutterWidth - 4 - painter.width, y));
+      if (y + 30 >= 0 && y <= size.height) {
+        painter.text = TextSpan(text: '$number', style: config.style);
+        painter.layout();
+        painter.paint(context.canvas,
+            offset + Offset(config.gutterWidth - 4 - painter.width, y));
+      }
       final newline = config.text.indexOf('\n', textOffset);
       if (newline < 0) break;
       textOffset = newline + 1;
@@ -680,7 +682,8 @@ class _SftpEditorState extends ConsumerState<SftpEditor> {
       // visual continuation row, especially with font fallback or text scale.
       const caretLayoutReserve = 4.0;
       const noWrapSafetyMargin = 2.0;
-      final longestLineWidth = editorLongestLineWidth(code.text, style, scaler);
+      final longestLineWidth =
+          softWrap ? 0.0 : editorLongestLineWidth(code.text, style, scaler);
       final editorWidth = softWrap
           ? textViewport
           : math.max(

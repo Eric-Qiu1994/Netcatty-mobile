@@ -82,14 +82,31 @@ class GitHubAuthService {
             'GitHub 授权启动失败（HTTP ${response.statusCode}）',
       );
     }
+    final deviceCode = json['device_code']?.toString() ?? '';
+    final userCode = json['user_code']?.toString() ?? '';
+    final verificationUriRaw = json['verification_uri']?.toString() ?? '';
+    final verificationUri = Uri.tryParse(verificationUriRaw);
+    final rawExpiresIn = json['expires_in'];
+    final expiresIn = rawExpiresIn is num
+        ? rawExpiresIn.toInt()
+        : int.tryParse(rawExpiresIn?.toString() ?? '') ?? 0;
+    final rawInterval = json['interval'];
+    final intervalSeconds = rawInterval is num
+        ? rawInterval.toInt()
+        : int.tryParse(rawInterval?.toString() ?? '') ?? 5;
+    if (deviceCode.isEmpty ||
+        userCode.isEmpty ||
+        verificationUri == null ||
+        !verificationUri.hasScheme ||
+        expiresIn <= 0) {
+      throw StateError('GitHub 授权响应格式无效，请重试');
+    }
     return GitHubDeviceAuthorization(
-      deviceCode: json['device_code'].toString(),
-      userCode: json['user_code'].toString(),
-      verificationUri: Uri.parse(json['verification_uri'].toString()),
-      expiresAt: DateTime.now().add(
-        Duration(seconds: (json['expires_in'] as num).toInt()),
-      ),
-      interval: Duration(seconds: (json['interval'] as num?)?.toInt() ?? 5),
+      deviceCode: deviceCode,
+      userCode: userCode,
+      verificationUri: verificationUri,
+      expiresAt: DateTime.now().add(Duration(seconds: expiresIn)),
+      interval: Duration(seconds: intervalSeconds < 1 ? 5 : intervalSeconds),
     );
   }
 

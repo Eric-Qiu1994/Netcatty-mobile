@@ -22,6 +22,7 @@ class _VncViewerScreenState extends State<VncViewerScreen> {
   bool _connecting = true;
   Object? _error;
   final _textController = TextEditingController();
+  final _imageKey = GlobalKey();
 
   @override
   void initState() {
@@ -38,34 +39,42 @@ class _VncViewerScreenState extends State<VncViewerScreen> {
   }
 
   Future<void> _connect() async {
+    final previous = _client;
+    _client = null;
+    if (previous != null) unawaited(previous.close());
     setState(() {
       _connecting = true;
       _error = null;
     });
-    final client = VncClient(
+    late final VncClient client;
+    client = VncClient(
       host: widget.host.hostname,
       port: widget.host.port,
       password: widget.host.password,
       onFrame: (image) {
-        if (!mounted) {
+        if (!mounted || !identical(_client, client)) {
           image.dispose();
           return;
         }
         final prev = _frame;
         setState(() => _frame = image);
-        prev?.dispose();
+        if (prev != null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) => prev.dispose());
+        }
       },
       onDisconnected: (err) {
-        if (!mounted) return;
+        if (!mounted || !identical(_client, client)) return;
         setState(() => _error = err ?? 'VNC 连接已断开');
       },
     );
     _client = client;
     try {
       await client.connect();
-      if (mounted) setState(() => _connecting = false);
+      if (mounted && identical(_client, client)) {
+        setState(() => _connecting = false);
+      }
     } on Object catch (error) {
-      if (mounted) {
+      if (mounted && identical(_client, client)) {
         setState(() {
           _connecting = false;
           _error = error;
@@ -177,23 +186,56 @@ class _VncViewerScreenState extends State<VncViewerScreen> {
                             child: Center(
                               child: GestureDetector(
                                 onTapDown: (details) {
-                                  final box =
-                                      context.findRenderObject() as RenderBox?;
-                                  if (box == null) return;
+                                  final box = _imageKey.currentContext
+                                      ?.findRenderObject() as RenderBox?;
+                                  if (box == null ||
+                                      box.size.width <= 0 ||
+                                      box.size.height <= 0) {
+                                    return;
+                                  }
                                   final client = _client;
-                                  if (client == null) return;
-                                  final rx = (details.localPosition.dx /
-                                          box.size.width *
+                                  if (client == null ||
+                                      client.width <= 0 ||
+                                      client.height <= 0) {
+                                    return;
+                                  }
+                                  final fitted = applyBoxFit(
+                                    BoxFit.contain,
+                                    Size(
+                                      client.width.toDouble(),
+                                      client.height.toDouble(),
+                                    ),
+                                    box.size,
+                                  );
+                                  final dxOffset =
+                                      (box.size.width - fitted.destination.width) /
+                                          2;
+                                  final dyOffset =
+                                      (box.size.height - fitted.destination.height) /
+                                          2;
+                                  final localX =
+                                      details.localPosition.dx - dxOffset;
+                                  final localY =
+                                      details.localPosition.dy - dyOffset;
+                                  if (localX < 0 ||
+                                      localY < 0 ||
+                                      localX > fitted.destination.width ||
+                                      localY > fitted.destination.height) {
+                                    return;
+                                  }
+                                  final rx = (localX /
+                                          fitted.destination.width *
                                           client.width)
                                       .round();
-                                  final ry = (details.localPosition.dy /
-                                          box.size.height *
+                                  final ry = (localY /
+                                          fitted.destination.height *
                                           client.height)
                                       .round();
                                   client.sendPointerEvent(1, rx, ry);
                                   client.sendPointerEvent(0, rx, ry);
                                 },
                                 child: RawImage(
+                                  key: _imageKey,
                                   image: frame,
                                   fit: BoxFit.contain,
                                 ),

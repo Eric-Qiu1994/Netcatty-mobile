@@ -172,19 +172,53 @@ class AutoSyncController extends StateNotifier<AutoSyncState> {
         .then<void>((_) {}, onError: (Object _, StackTrace __) {}));
   }
 
-  /// Manual sync joins an existing run; it never starts a competing writer.
-  Future<CloudSyncResult> synchronizeNow({bool confirmShrink = false}) =>
-      _activeSync ??= _runSync(confirmShrink: confirmShrink);
+  bool _activeConfirmShrink = false;
+  SyncProviderType? _activeSingleProvider;
+
+  /// Manual sync joins an existing compatible run; it never starts a competing writer.
+  Future<CloudSyncResult> synchronizeNow({bool confirmShrink = false}) {
+    final existing = _activeSync;
+    if (existing != null) {
+      if (_activeSingleProvider == null &&
+          (!confirmShrink || _activeConfirmShrink)) {
+        return existing;
+      }
+      return existing
+          .then<void>((_) {}, onError: (Object _, StackTrace __) {})
+          .then((_) => synchronizeNow(confirmShrink: confirmShrink));
+    }
+    _activeConfirmShrink = confirmShrink;
+    _activeSingleProvider = null;
+    return _activeSync ??= _runSync(confirmShrink: confirmShrink);
+  }
 
   /// Syncs only [connection] while sharing the same single-writer queue (#4611).
   Future<CloudSyncResult> synchronizeProvider(
     SyncConnection connection, {
     bool confirmShrink = false,
-  }) =>
-      _activeSync ??= _runSync(
-        confirmShrink: confirmShrink,
-        singleConnection: connection,
-      );
+  }) {
+    final existing = _activeSync;
+    if (existing != null) {
+      if (_activeSingleProvider == connection.type &&
+          (!confirmShrink || _activeConfirmShrink)) {
+        return existing;
+      }
+      return existing
+          .then<void>((_) {}, onError: (Object _, StackTrace __) {})
+          .then(
+            (_) => synchronizeProvider(
+              connection,
+              confirmShrink: confirmShrink,
+            ),
+          );
+    }
+    _activeConfirmShrink = confirmShrink;
+    _activeSingleProvider = connection.type;
+    return _activeSync ??= _runSync(
+      confirmShrink: confirmShrink,
+      singleConnection: connection,
+    );
+  }
 
   Future<CloudSyncResult> _runSync({
     required bool confirmShrink,
@@ -247,11 +281,13 @@ class AutoSyncController extends StateNotifier<AutoSyncState> {
 
       await result.acknowledge?.call();
       _retryIndex = 0;
-      state = state.copyWith(
-        syncing: false,
-        lastSyncedAt: DateTime.now(),
-        clearError: true,
-      );
+      if (mounted) {
+        state = state.copyWith(
+          syncing: false,
+          lastSyncedAt: DateTime.now(),
+          clearError: true,
+        );
+      }
       final changed = !cloudSyncPayloadsEqual(merged, result.vault);
       return CloudSyncResult(
         vault: merged,
@@ -264,13 +300,17 @@ class AutoSyncController extends StateNotifier<AutoSyncState> {
         ),
       );
     } on Object catch (error) {
-      state = state.copyWith(syncing: false, lastError: error);
-      _scheduleRetry();
+      if (mounted) {
+        state = state.copyWith(syncing: false, lastError: error);
+        _scheduleRetry();
+      }
       rethrow;
     } finally {
       _running = false;
       _activeSync = null;
-      if (_queued && state.enabled) {
+      _activeConfirmShrink = false;
+      _activeSingleProvider = null;
+      if (mounted && _queued && state.enabled) {
         _queued = false;
         _scheduleSync(changeDebounce);
       }

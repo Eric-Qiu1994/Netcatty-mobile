@@ -55,6 +55,29 @@ class KeychainSheet extends ConsumerWidget {
                     ),
                     trailing: IconButton(
                       onPressed: () async {
+                        final confirm = await showDialog<bool>(
+                              context: context,
+                              builder: (dialogContext) => AlertDialog(
+                                title: const LText('删除 SSH 私钥？'),
+                                content: LText(
+                                  '确定删除私钥「${key.label}」吗？删除后无法恢复。',
+                                ),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () =>
+                                        Navigator.pop(dialogContext, false),
+                                    child: const LText('取消'),
+                                  ),
+                                  FilledButton(
+                                    onPressed: () =>
+                                        Navigator.pop(dialogContext, true),
+                                    child: const LText('删除'),
+                                  ),
+                                ],
+                              ),
+                            ) ??
+                            false;
+                        if (!confirm) return;
                         final controller =
                             ref.read(vaultControllerProvider.notifier);
                         final current = await controller.ready();
@@ -82,8 +105,19 @@ class KeychainSheet extends ConsumerWidget {
     );
     if (result == null) return;
     final file = result.files.single;
-    final bytes = file.bytes ?? await File(file.path!).readAsBytes();
-    final privateKey = utf8.decode(bytes);
+    if (file.bytes == null && file.path == null) return;
+    final String privateKey;
+    try {
+      final bytes = file.bytes ?? await File(file.path!).readAsBytes();
+      privateKey = utf8.decode(bytes);
+    } on Object {
+      if (context.mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: LText('无法读取所选私钥文件，请确认其为 UTF-8 文本')));
+      }
+      return;
+    }
     if (!privateKey.contains('PRIVATE KEY')) {
       if (context.mounted) {
         ScaffoldMessenger.of(

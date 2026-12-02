@@ -54,9 +54,10 @@ class CloudSyncConflictException implements Exception {
 }
 
 class _RemoteVault {
-  const _RemoteVault(this.file, this.revision);
+  const _RemoteVault(this.file, this.revision, {this.connection});
   final SyncedVaultFile file;
   final String? revision;
+  final SyncConnection? connection;
 }
 
 class _UploadResult {
@@ -198,7 +199,9 @@ class CloudSyncService {
         _injectedDeviceId ?? await repository.readOrCreateDeviceId();
     VaultData? candidate;
     VaultData? pendingBaseline;
-    final pending = await repository.loadPendingSyncReplica();
+    final pending = await repository.loadPendingSyncReplica(
+      target: _syncTarget(setup.connection),
+    );
     if (pending != null && pending['target'] == _syncTarget(setup.connection)) {
       final bundle = await NetcattyCrypto.decrypt(
           SyncedVaultFile.fromJson(
@@ -211,7 +214,13 @@ class CloudSyncService {
     }
     var localApplied = false;
     for (var attempt = 0; attempt < 3; attempt++) {
-      final remote = await _download(setup.connection);
+      final remote = await _download(
+        setup.connection,
+        setAsActive: explicitConnection == null,
+      );
+      if (remote?.connection != null) {
+        setup = (connection: remote!.connection!, password: setup.password);
+      }
       if (remote == null && base != null) {
         throw StateError('已同步的云端保险库暂时不可见，已停止写入；请检查存储路径或权限后重试');
       }
@@ -308,10 +317,20 @@ class CloudSyncService {
           final encrypted = await _encrypt(outgoing, setup.password,
               previousVersion: remote == null ? 0 : _fileVersion(remote.file));
           await _assertSetupUnchanged(setup.connection, setup.password);
-          final uploaded = await _upload(setup.connection, encrypted,
-              expectedRevision: remote?.revision);
+          final uploaded = await _upload(
+            setup.connection,
+            encrypted,
+            expectedRevision: remote?.revision,
+            setAsActive: explicitConnection == null,
+          );
           setup = (connection: uploaded.connection, password: setup.password);
-          final verified = await _download(setup.connection);
+          final verified = await _download(
+            setup.connection,
+            setAsActive: explicitConnection == null,
+          );
+          if (verified?.connection != null) {
+            setup = (connection: verified!.connection!, password: setup.password);
+          }
           if (verified == null) throw const CloudSyncConflictException();
           _assertSupportedSyncSchema(verified.file);
           verifiedVault =
@@ -354,7 +373,9 @@ class CloudSyncService {
             await _assertSetupUnchanged(setup.connection, setup.password);
             await _saveCheckpoint(
                 verifiedVault, setup.connection, finalVersion, verifiedFile!);
-            await repository.clearPendingSyncReplica();
+            await repository.clearPendingSyncReplica(
+              target: _syncTarget(setup.connection),
+            );
           },
           versions: CloudSyncVersions(
             localVersion: finalVersion,
@@ -372,7 +393,8 @@ class CloudSyncService {
 
   Future<void> _assertSetupUnchanged(
       SyncConnection connection, String password) async {
-    final current = await repository.loadSyncConnection();
+    final all = await repository.loadAllSyncConnections();
+    final current = all[connection.type] ?? await repository.loadSyncConnection();
     if (current == null ||
         jsonEncode(current.toJson()) != jsonEncode(connection.toJson()) ||
         current.secret != connection.secret ||
@@ -408,7 +430,10 @@ class CloudSyncService {
     }
     if (connection.type == SyncProviderType.googleDrive ||
         connection.type == SyncProviderType.oneDrive) {
-      connection = await _ensureOAuthAccessToken(connection);
+      connection = await _ensureOAuthAccessToken(
+        connection,
+        setAsActive: explicitConnection == null,
+      );
     }
     if (connection.type == SyncProviderType.webdav &&
         _normalizedWebdavEndpoint(connection.endpoint).scheme != 'https') {
@@ -420,6 +445,7 @@ class CloudSyncService {
   Future<SyncConnection> _ensureOAuthAccessToken(
     SyncConnection connection, {
     bool forceRefresh = false,
+    bool setAsActive = true,
   }) async {
     final hasAccess = connection.secret?.isNotEmpty == true;
     final hasRefresh = connection.refreshToken?.isNotEmpty == true;
@@ -479,7 +505,10 @@ class CloudSyncService {
       refreshToken: refreshed.refreshToken ?? connection.refreshToken,
       tokenExpiresAt: refreshed.expiresAt,
     );
-    await repository.saveSyncConnection(updated);
+    await repository.saveProviderConnection(
+      updated,
+      setAsActive: setAsActive,
+    );
     return updated;
   }
 
@@ -502,16 +531,19 @@ class CloudSyncService {
     );
   }
 
-  Future<_RemoteVault?> _download(SyncConnection connection) async {
+  Future<_RemoteVault?> _download(
+    SyncConnection connection, {
+    bool setAsActive = true,
+  }) async {
     if (connection.type == SyncProviderType.githubGist &&
         (connection.resourceId == null || connection.resourceId!.isEmpty)) {
       return null;
     }
     if (connection.type == SyncProviderType.googleDrive) {
-      return _downloadGoogleDrive(connection);
+      return _downloadGoogleDrive(connection, setAsActive: setAsActive);
     }
     if (connection.type == SyncProviderType.oneDrive) {
-      return _downloadOneDrive(connection);
+      return _downloadOneDrive(connection, setAsActive: setAsActive);
     }
     if (connection.type == SyncProviderType.s3) {
       final response = await _withTimeout(
@@ -594,10 +626,17 @@ class CloudSyncService {
     SyncConnection connection,
     SyncedVaultFile file, {
     String? expectedRevision,
+    bool setAsActive = true,
   }) async {
     final body = jsonEncode(file.toJson());
     if (connection.type == SyncProviderType.googleDrive) {
-      return _uploadGoogleDrive(connection, file, body);
+      return _uploadGoogleDrive(
+        connection,
+        file,
+        body,
+        expectedRevision: expectedRevision,
+        setAsActive: setAsActive,
+      );
     }
     if (connection.type == SyncProviderType.oneDrive) {
       return _uploadOneDrive(
@@ -605,6 +644,7 @@ class CloudSyncService {
         file,
         body,
         expectedRevision: expectedRevision,
+        setAsActive: setAsActive,
       );
     }
     if (connection.type == SyncProviderType.s3) {
@@ -683,8 +723,9 @@ class CloudSyncService {
       final id = created['id']?.toString();
       if (id != null && id.isNotEmpty) {
         updatedConnection = connection.copyWith(resourceId: id);
-        await repository.saveSyncConnection(
+        await repository.saveProviderConnection(
           updatedConnection,
+          setAsActive: setAsActive,
         );
       }
     }
@@ -914,8 +955,10 @@ class CloudSyncService {
     SyncConnection connection, {
     required int cloudVersion,
   }) async {
-    final checkpoint = await repository.loadSyncVersionCheckpoint();
     final target = _syncTarget(connection);
+    final checkpoint = await repository.loadSyncVersionCheckpoint(
+      target: target,
+    );
     final fingerprint = await cloudSyncPayloadFingerprint(local);
     if (checkpoint == null || checkpoint.target != target) {
       final emptyFingerprint =
@@ -957,9 +1000,12 @@ class CloudSyncService {
     SyncConnection connection,
     String password,
   ) async {
-    final checkpoint = await repository.loadSyncVersionCheckpoint();
+    final target = _syncTarget(connection);
+    final checkpoint = await repository.loadSyncVersionCheckpoint(
+      target: target,
+    );
     if (checkpoint == null ||
-        checkpoint.target != _syncTarget(connection) ||
+        checkpoint.target != target ||
         checkpoint.encryptedBase == null) {
       return null;
     }
@@ -1083,14 +1129,16 @@ class CloudSyncService {
 
   Future<T> _withOAuthRetry<T>(
     SyncConnection connection,
-    Future<T> Function(SyncConnection active) operation,
-  ) async {
+    Future<T> Function(SyncConnection active) operation, {
+    bool setAsActive = true,
+  }) async {
     try {
       return await operation(connection);
     } on _OAuthUnauthorizedException {
       final refreshed = await _ensureOAuthAccessToken(
         connection,
         forceRefresh: true,
+        setAsActive: setAsActive,
       );
       return operation(refreshed);
     }
@@ -1150,222 +1198,270 @@ class CloudSyncService {
     return null;
   }
 
-  Future<_RemoteVault?> _downloadGoogleDrive(SyncConnection connection) =>
-      _withOAuthRetry(connection, (active) async {
-        var fileId = active.resourceId;
-        if (fileId == null || fileId.isEmpty) {
-          fileId = await _findGoogleDriveFileId(active);
-          if (fileId == null || fileId.isEmpty) return null;
-          await repository.saveSyncConnection(
-            active.copyWith(resourceId: fileId),
-          );
-        }
-        final uri = Uri.parse(
-          '$_googleDriveApi/files/${Uri.encodeComponent(fileId)}?alt=media',
-        );
-        final response = await _request(_client.get(
-          uri,
-          headers: {
-            'authorization': 'Bearer ${active.secret}',
-            'accept': 'application/json',
-          },
-        ));
-        if (response.statusCode == 401) {
-          throw const _OAuthUnauthorizedException();
-        }
-        if (response.statusCode == 404) {
-          return null;
-        }
-        if (response.statusCode < 200 || response.statusCode >= 300) {
-          throw _googleDriveError('Google Drive 读取失败', response);
-        }
-        _ensureResponseSize(response);
-        return _RemoteVault(
-          SyncedVaultFile.fromJson(_decodeJsonObject(response.body)),
-          response.headers['etag'],
-        );
-      });
-
-  Future<_UploadResult> _uploadGoogleDrive(
-    SyncConnection connection,
-    SyncedVaultFile file,
-    String body,
-  ) =>
-      _withOAuthRetry(connection, (active) async {
-        var fileId = active.resourceId;
-        if (fileId == null || fileId.isEmpty) {
-          fileId = await _findGoogleDriveFileId(active);
-        }
-        if (fileId != null && fileId.isNotEmpty) {
+  Future<_RemoteVault?> _downloadGoogleDrive(
+    SyncConnection connection, {
+    bool setAsActive = true,
+  }) =>
+      _withOAuthRetry(
+        connection,
+        (active) async {
+          var current = active;
+          var fileId = current.resourceId;
+          if (fileId == null || fileId.isEmpty) {
+            fileId = await _findGoogleDriveFileId(current);
+            if (fileId == null || fileId.isEmpty) return null;
+            current = current.copyWith(resourceId: fileId);
+            await repository.saveProviderConnection(
+              current,
+              setAsActive: setAsActive,
+            );
+          }
           final uri = Uri.parse(
-            '$_googleDriveUploadApi/files/${Uri.encodeComponent(fileId)}?uploadType=media',
+            '$_googleDriveApi/files/${Uri.encodeComponent(fileId)}?alt=media',
           );
-          final response = await _request(_client.patch(
+          final response = await _request(_client.get(
             uri,
             headers: {
-              'authorization': 'Bearer ${active.secret}',
+              'authorization': 'Bearer ${current.secret}',
               'accept': 'application/json',
-              'content-type': 'application/json',
             },
-            body: body,
           ));
           if (response.statusCode == 401) {
             throw const _OAuthUnauthorizedException();
           }
-          if (response.statusCode != 404) {
-            if (response.statusCode < 200 || response.statusCode >= 300) {
-              throw _googleDriveError('Google Drive 更新失败', response);
+          if (response.statusCode == 404) {
+            return null;
+          }
+          if (response.statusCode < 200 || response.statusCode >= 300) {
+            throw _googleDriveError('Google Drive 读取失败', response);
+          }
+          _ensureResponseSize(response);
+          return _RemoteVault(
+            SyncedVaultFile.fromJson(_decodeJsonObject(response.body)),
+            response.headers['etag'],
+            connection: current,
+          );
+        },
+        setAsActive: setAsActive,
+      );
+
+  Future<_UploadResult> _uploadGoogleDrive(
+    SyncConnection connection,
+    SyncedVaultFile file,
+    String body, {
+    String? expectedRevision,
+    bool setAsActive = true,
+  }) =>
+      _withOAuthRetry(
+        connection,
+        (active) async {
+          var fileId = active.resourceId;
+          if (fileId == null || fileId.isEmpty) {
+            fileId = await _findGoogleDriveFileId(active);
+          }
+          if (fileId != null && fileId.isNotEmpty) {
+            final uri = Uri.parse(
+              '$_googleDriveUploadApi/files/${Uri.encodeComponent(fileId)}?uploadType=media',
+            );
+            final response = await _request(_client.patch(
+              uri,
+              headers: {
+                'authorization': 'Bearer ${active.secret}',
+                'accept': 'application/json',
+                'content-type': 'application/json',
+                if (expectedRevision != null && expectedRevision.isNotEmpty)
+                  'if-match': expectedRevision,
+              },
+              body: body,
+            ));
+            if (response.statusCode == 401) {
+              throw const _OAuthUnauthorizedException();
             }
-            final updatedConnection = active.resourceId == fileId
-                ? active
-                : active.copyWith(resourceId: fileId);
-            if (active.resourceId != fileId) {
-              await repository.saveSyncConnection(updatedConnection);
+            if (response.statusCode == 409 || response.statusCode == 412) {
+              throw const CloudSyncConflictException();
             }
-            return _UploadResult(
-              version: _fileVersion(file),
-              connection: updatedConnection,
+            if (response.statusCode != 404) {
+              if (response.statusCode < 200 || response.statusCode >= 300) {
+                throw _googleDriveError('Google Drive 更新失败', response);
+              }
+              final updatedConnection = active.resourceId == fileId
+                  ? active
+                  : active.copyWith(resourceId: fileId);
+              if (active.resourceId != fileId) {
+                await repository.saveProviderConnection(
+                  updatedConnection,
+                  setAsActive: setAsActive,
+                );
+              }
+              return _UploadResult(
+                version: _fileVersion(file),
+                connection: updatedConnection,
+              );
+            }
+          }
+
+          final boundary = '----netcatty_${const Uuid().v4()}';
+          final metadata = jsonEncode({
+            'name': _syncFileName,
+            'parents': ['appDataFolder'],
+          });
+          final multipartBody = '--$boundary\r\n'
+              'Content-Type: application/json; charset=UTF-8\r\n\r\n'
+              '$metadata\r\n'
+              '--$boundary\r\n'
+              'Content-Type: application/json; charset=UTF-8\r\n\r\n'
+              '$body\r\n'
+              '--$boundary--\r\n';
+          final response = await _request(_client.post(
+            Uri.parse('$_googleDriveUploadApi/files?uploadType=multipart'),
+            headers: {
+              'authorization': 'Bearer ${active.secret}',
+              'accept': 'application/json',
+              'content-type': 'multipart/related; boundary=$boundary',
+            },
+            body: multipartBody,
+          ));
+          if (response.statusCode == 401) {
+            throw const _OAuthUnauthorizedException();
+          }
+          if (response.statusCode < 200 || response.statusCode >= 300) {
+            throw _googleDriveError('Google Drive 上传失败', response);
+          }
+          final created = jsonDecode(response.body) as Map<String, dynamic>;
+          final createdId = created['id']?.toString();
+          final updatedConnection = createdId != null && createdId.isNotEmpty
+              ? active.copyWith(resourceId: createdId)
+              : active;
+          if (createdId != null && createdId.isNotEmpty) {
+            await repository.saveProviderConnection(
+              updatedConnection,
+              setAsActive: setAsActive,
             );
           }
-        }
-
-        final boundary = '----netcatty_${const Uuid().v4()}';
-        final metadata = jsonEncode({
-          'name': _syncFileName,
-          'parents': ['appDataFolder'],
-        });
-        final multipartBody = '--$boundary\r\n'
-            'Content-Type: application/json; charset=UTF-8\r\n\r\n'
-            '$metadata\r\n'
-            '--$boundary\r\n'
-            'Content-Type: application/json; charset=UTF-8\r\n\r\n'
-            '$body\r\n'
-            '--$boundary--\r\n';
-        final response = await _request(_client.post(
-          Uri.parse('$_googleDriveUploadApi/files?uploadType=multipart'),
-          headers: {
-            'authorization': 'Bearer ${active.secret}',
-            'accept': 'application/json',
-            'content-type': 'multipart/related; boundary=$boundary',
-          },
-          body: multipartBody,
-        ));
-        if (response.statusCode == 401) {
-          throw const _OAuthUnauthorizedException();
-        }
-        if (response.statusCode < 200 || response.statusCode >= 300) {
-          throw _googleDriveError('Google Drive 上传失败', response);
-        }
-        final created = jsonDecode(response.body) as Map<String, dynamic>;
-        final createdId = created['id']?.toString();
-        final updatedConnection = createdId != null && createdId.isNotEmpty
-            ? active.copyWith(resourceId: createdId)
-            : active;
-        if (createdId != null && createdId.isNotEmpty) {
-          await repository.saveSyncConnection(updatedConnection);
-        }
-        return _UploadResult(
-          version: _fileVersion(file),
-          connection: updatedConnection,
-        );
-      });
-
-  Future<_RemoteVault?> _downloadOneDrive(SyncConnection connection) =>
-      _withOAuthRetry(connection, (active) async {
-        final itemUri = active.resourceId?.isNotEmpty == true
-            ? Uri.parse(
-                '$_oneDriveGraphApi/me/drive/items/${Uri.encodeComponent(active.resourceId!)}',
-              )
-            : Uri.parse(
-                '$_oneDriveGraphApi$_oneDriveAppRootPath:/${Uri.encodeComponent(_syncFileName)}',
-              );
-        final itemResponse = await _request(_client.get(
-          itemUri,
-          headers: {
-            'authorization': 'Bearer ${active.secret}',
-            'accept': 'application/json',
-          },
-        ));
-        if (itemResponse.statusCode == 401) {
-          throw const _OAuthUnauthorizedException();
-        }
-        if (itemResponse.statusCode == 404) return null;
-        if (itemResponse.statusCode < 200 || itemResponse.statusCode >= 300) {
-          throw StateError('OneDrive 读取失败 (${itemResponse.statusCode})');
-        }
-        final item = jsonDecode(itemResponse.body) as Map<String, dynamic>;
-        final fileId = item['id']?.toString();
-        if (fileId != null &&
-            fileId.isNotEmpty &&
-            active.resourceId != fileId) {
-          await repository.saveSyncConnection(
-            active.copyWith(resourceId: fileId),
+          return _UploadResult(
+            version: _fileVersion(file),
+            connection: updatedConnection,
           );
-        }
-        final downloadUrl = item['@microsoft.graph.downloadUrl']?.toString();
-        final contentResponse = downloadUrl != null && downloadUrl.isNotEmpty
-            ? await _request(_client.get(Uri.parse(downloadUrl)))
-            : await _request(_client.get(
-                Uri.parse('${itemUri.toString()}:/content'),
-                headers: {'authorization': 'Bearer ${active.secret}'},
-              ));
-        if (contentResponse.statusCode == 401) {
-          throw const _OAuthUnauthorizedException();
-        }
-        if (contentResponse.statusCode == 404) return null;
-        if (contentResponse.statusCode < 200 ||
-            contentResponse.statusCode >= 300) {
-          throw StateError('OneDrive 下载失败 (${contentResponse.statusCode})');
-        }
-        _ensureResponseSize(contentResponse);
-        return _RemoteVault(
-          SyncedVaultFile.fromJson(_decodeJsonObject(contentResponse.body)),
-          item['eTag']?.toString() ?? contentResponse.headers['etag'],
-        );
-      });
+        },
+        setAsActive: setAsActive,
+      );
+
+  Future<_RemoteVault?> _downloadOneDrive(
+    SyncConnection connection, {
+    bool setAsActive = true,
+  }) =>
+      _withOAuthRetry(
+        connection,
+        (active) async {
+          var current = active;
+          final itemUri = current.resourceId?.isNotEmpty == true
+              ? Uri.parse(
+                  '$_oneDriveGraphApi/me/drive/items/${Uri.encodeComponent(current.resourceId!)}',
+                )
+              : Uri.parse(
+                  '$_oneDriveGraphApi$_oneDriveAppRootPath:/${Uri.encodeComponent(_syncFileName)}',
+                );
+          final itemResponse = await _request(_client.get(
+            itemUri,
+            headers: {
+              'authorization': 'Bearer ${current.secret}',
+              'accept': 'application/json',
+            },
+          ));
+          if (itemResponse.statusCode == 401) {
+            throw const _OAuthUnauthorizedException();
+          }
+          if (itemResponse.statusCode == 404) return null;
+          if (itemResponse.statusCode < 200 || itemResponse.statusCode >= 300) {
+            throw StateError('OneDrive 读取失败 (${itemResponse.statusCode})');
+          }
+          final item = jsonDecode(itemResponse.body) as Map<String, dynamic>;
+          final fileId = item['id']?.toString();
+          if (fileId != null &&
+              fileId.isNotEmpty &&
+              current.resourceId != fileId) {
+            current = current.copyWith(resourceId: fileId);
+            await repository.saveProviderConnection(
+              current,
+              setAsActive: setAsActive,
+            );
+          }
+          final downloadUrl = item['@microsoft.graph.downloadUrl']?.toString();
+          final contentResponse =
+              downloadUrl != null && downloadUrl.isNotEmpty
+                  ? await _request(_client.get(Uri.parse(downloadUrl)))
+                  : await _request(_client.get(
+                      Uri.parse('${itemUri.toString()}:/content'),
+                      headers: {'authorization': 'Bearer ${current.secret}'},
+                    ));
+          if (contentResponse.statusCode == 401) {
+            throw const _OAuthUnauthorizedException();
+          }
+          if (contentResponse.statusCode == 404) return null;
+          if (contentResponse.statusCode < 200 ||
+              contentResponse.statusCode >= 300) {
+            throw StateError('OneDrive 下载失败 (${contentResponse.statusCode})');
+          }
+          _ensureResponseSize(contentResponse);
+          return _RemoteVault(
+            SyncedVaultFile.fromJson(_decodeJsonObject(contentResponse.body)),
+            item['eTag']?.toString() ?? contentResponse.headers['etag'],
+            connection: current,
+          );
+        },
+        setAsActive: setAsActive,
+      );
 
   Future<_UploadResult> _uploadOneDrive(
     SyncConnection connection,
     SyncedVaultFile file,
     String body, {
     String? expectedRevision,
+    bool setAsActive = true,
   }) =>
-      _withOAuthRetry(connection, (active) async {
-        final uri = Uri.parse(
-          '$_oneDriveGraphApi$_oneDriveAppRootPath:/${Uri.encodeComponent(_syncFileName)}:/content',
-        );
-        final response = await _request(_client.put(
-          uri,
-          headers: {
-            'authorization': 'Bearer ${active.secret}',
-            'content-type': 'application/json',
-            if (expectedRevision != null && expectedRevision.isNotEmpty)
-              'if-match': expectedRevision,
-          },
-          body: body,
-        ));
-        if (response.statusCode == 401) {
-          throw const _OAuthUnauthorizedException();
-        }
-        if (response.statusCode == 409 || response.statusCode == 412) {
-          throw const CloudSyncConflictException();
-        }
-        if (response.statusCode < 200 || response.statusCode >= 300) {
-          throw StateError('OneDrive 上传失败 (${response.statusCode})');
-        }
-        final uploaded = _decodeJsonObject(response.body);
-        final uploadedId = uploaded['id']?.toString();
-        final updatedConnection = uploadedId != null && uploadedId.isNotEmpty
-            ? active.copyWith(resourceId: uploadedId)
-            : active;
-        if (uploadedId != null && uploadedId.isNotEmpty) {
-          await repository.saveSyncConnection(updatedConnection);
-        }
-        return _UploadResult(
-          version: _fileVersion(file),
-          connection: updatedConnection,
-        );
-      });
+      _withOAuthRetry(
+        connection,
+        (active) async {
+          final uri = Uri.parse(
+            '$_oneDriveGraphApi$_oneDriveAppRootPath:/${Uri.encodeComponent(_syncFileName)}:/content',
+          );
+          final response = await _request(_client.put(
+            uri,
+            headers: {
+              'authorization': 'Bearer ${active.secret}',
+              'content-type': 'application/json',
+              if (expectedRevision != null && expectedRevision.isNotEmpty)
+                'if-match': expectedRevision,
+            },
+            body: body,
+          ));
+          if (response.statusCode == 401) {
+            throw const _OAuthUnauthorizedException();
+          }
+          if (response.statusCode == 409 || response.statusCode == 412) {
+            throw const CloudSyncConflictException();
+          }
+          if (response.statusCode < 200 || response.statusCode >= 300) {
+            throw StateError('OneDrive 上传失败 (${response.statusCode})');
+          }
+          final uploaded = _decodeJsonObject(response.body);
+          final uploadedId = uploaded['id']?.toString();
+          final updatedConnection = uploadedId != null && uploadedId.isNotEmpty
+              ? active.copyWith(resourceId: uploadedId)
+              : active;
+          if (uploadedId != null && uploadedId.isNotEmpty) {
+            await repository.saveProviderConnection(
+              updatedConnection,
+              setAsActive: setAsActive,
+            );
+          }
+          return _UploadResult(
+            version: _fileVersion(file),
+            connection: updatedConnection,
+          );
+        },
+        setAsActive: setAsActive,
+      );
 
   Future<http.Response> _request(Future<http.Response> request) async {
     try {

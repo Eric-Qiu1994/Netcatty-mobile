@@ -15,16 +15,22 @@ final settingsControllerProvider =
 class SettingsController extends StateNotifier<AppSettings> {
   SettingsController(this.repository) : super(const AppSettings());
   final VaultRepository repository;
+  bool _hasLocalUpdate = false;
 
-  Future<void> load() async => state = await repository.loadSettings();
+  Future<void> load() async {
+    final loaded = await repository.loadSettings();
+    if (!mounted || _hasLocalUpdate) return;
+    state = loaded;
+  }
 
   Future<void> update(AppSettings value) async {
+    _hasLocalUpdate = true;
     final previous = state;
     state = value;
     try {
       await repository.saveSettings(value);
     } catch (_) {
-      state = previous;
+      if (mounted) state = previous;
       rethrow;
     }
   }

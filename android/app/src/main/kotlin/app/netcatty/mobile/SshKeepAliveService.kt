@@ -8,10 +8,12 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import androidx.core.app.ServiceCompat
 
 class SshKeepAliveService : Service() {
     companion object {
@@ -25,16 +27,26 @@ class SshKeepAliveService : Service() {
     override fun onCreate() {
         super.onCreate()
         createChannel()
-        startForeground(NOTIFICATION_ID, buildNotification())
+        promoteToForeground()
         acquireConnectionLocks()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        promoteToForeground()
         acquireConnectionLocks()
         // The SSH sockets live in the Flutter process. Restarting only this
         // service after that process was killed cannot restore them and would
         // leave an orphan notification holding locks indefinitely.
         return START_NOT_STICKY
+    }
+
+    private fun promoteToForeground() {
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+        } else {
+            0
+        }
+        ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(), type)
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -58,11 +70,11 @@ class SshKeepAliveService : Service() {
         }
         if (wifiLock?.isHeld != true) {
             @Suppress("DEPRECATION")
-            wifiLock = (applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager)
-                .createWifiLock(
+            wifiLock = (applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager)
+                ?.createWifiLock(
                     WifiManager.WIFI_MODE_FULL_HIGH_PERF,
                     "$packageName:ssh-wifi",
-                ).apply {
+                )?.apply {
                     setReferenceCounted(false)
                     acquire()
                 }
@@ -93,6 +105,9 @@ class SshKeepAliveService : Service() {
 
     private fun buildNotification(): Notification {
         val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
+            ?: Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
         val pendingIntent = PendingIntent.getActivity(
             this,
             0,

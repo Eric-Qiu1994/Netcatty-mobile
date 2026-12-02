@@ -339,6 +339,7 @@ Map<String, dynamic> _hydrateEnvelope(
       'collection.${entry.key}.entities',
     );
     final hydratedEntities = <String, dynamic>{};
+    final materializedById = _entityIndex(materialized, entry.key);
     for (final entityEntry in entities.entries) {
       final entity = _requiredMap(
         entityEntry.value,
@@ -348,11 +349,7 @@ Map<String, dynamic> _hydrateEnvelope(
         entity['fields'],
         '${entry.key}/${entityEntry.key}.fields',
       );
-      final materializedEntity = _materializedEntity(
-        materialized,
-        entry.key,
-        entityEntry.key,
-      );
+      final materializedEntity = materializedById[entityEntry.key];
       hydratedEntities[entityEntry.key] = <String, dynamic>{
         'presence': _hydrateRegister(
           entity['presence'],
@@ -477,14 +474,11 @@ Map<String, dynamic> _compactEnvelope(
   final collections = <String, dynamic>{};
   for (final collectionEntry in _map(state['collections']).entries) {
     final entities = <String, dynamic>{};
+    final materializedById = _entityIndex(materialized, collectionEntry.key);
     for (final entityEntry
         in _map(_map(collectionEntry.value)['entities']).entries) {
       final entity = _map(entityEntry.value);
-      final materializedEntity = _materializedEntity(
-        materialized,
-        collectionEntry.key,
-        entityEntry.key,
-      );
+      final materializedEntity = materializedById[entityEntry.key];
       entities[entityEntry.key] = <String, dynamic>{
         'presence': _compactRegister(_map(entity['presence'])),
         if (entity['position'] != null)
@@ -1047,13 +1041,6 @@ String _validateDot(
   return '$device:$counter';
 }
 
-Map<String, dynamic>? _materializedEntity(
-  Map<String, dynamic> payload,
-  String collection,
-  String id,
-) =>
-    _entityIndex(payload, collection)[id];
-
 Object? _materializedField(Map<String, dynamic>? entity, String field) =>
     entity != null && entity.containsKey(field) ? entity[field] : _missing;
 
@@ -1226,4 +1213,15 @@ List<dynamic> _list(Object? value) => value is List ? value : const [];
 Map<String, dynamic> _copyMap(Map<String, dynamic> value) =>
     Map<String, dynamic>.from(_deepCopy(value) as Map);
 
-Object? _deepCopy(Object? value) => jsonDecode(jsonEncode(value));
+Object? _deepCopy(Object? value) {
+  if (value is Map) {
+    return <String, dynamic>{
+      for (final entry in value.entries)
+        entry.key.toString(): _deepCopy(entry.value),
+    };
+  }
+  if (value is List) {
+    return value.map(_deepCopy).toList(growable: true);
+  }
+  return value;
+}

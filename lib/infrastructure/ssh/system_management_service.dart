@@ -73,6 +73,27 @@ class SystemManagementService {
   final _caddyPrivileges = <String, _ServicePrivilege>{};
   final _caddySudoPasswords = <String, String>{};
 
+  void clearSession(String sessionId) {
+    _dockerPrivileges.remove(sessionId);
+    _sudoPasswords.remove(sessionId);
+    _composeBackends.remove(sessionId);
+    _serviceManagers.remove(sessionId);
+    _servicePrivileges.remove(sessionId);
+    _serviceSudoPasswords.remove(sessionId);
+    _caddyPrivileges.remove(sessionId);
+    _caddySudoPasswords.remove(sessionId);
+  }
+
+  static bool _isSudoAuthError(String message) {
+    final lower = message.toLowerCase();
+    return lower.contains('incorrect password') ||
+        lower.contains('sorry, try again') ||
+        lower.contains('a password is required') ||
+        lower.contains('no password was provided') ||
+        lower.contains('authentication failure') ||
+        lower.contains('3 incorrect password attempts');
+  }
+
   Future<List<RemoteProcess>> listProcesses(
     ActiveTerminalSession session,
   ) async {
@@ -1110,7 +1131,10 @@ class SystemManagementService {
         );
         return result.stdout;
       } on RemoteCommandException catch (error) {
-        if (cached != _DockerPrivilege.sudoPassword) rethrow;
+        if (cached != _DockerPrivilege.sudoPassword ||
+            !_isSudoAuthError(error.message)) {
+          rethrow;
+        }
         _dockerPrivileges.remove(session.id);
         _sudoPasswords.remove(session.id);
         throw DockerSudoPasswordRequired(
@@ -1199,7 +1223,10 @@ class SystemManagementService {
       try {
         return await _executeServiceMode(session, command, cached);
       } on RemoteCommandException catch (error) {
-        if (cached != _ServicePrivilege.sudoPassword) rethrow;
+        if (cached != _ServicePrivilege.sudoPassword ||
+            !_isSudoAuthError(error.message)) {
+          rethrow;
+        }
         _servicePrivileges.remove(session.id);
         _serviceSudoPasswords.remove(session.id);
         throw ServiceSudoPasswordRequired(
@@ -1265,6 +1292,7 @@ class SystemManagementService {
           if (!_isServicePermissionError(error.message)) rethrow;
           _caddyPrivileges.remove(session.id);
         } else {
+          if (!_isSudoAuthError(error.message)) rethrow;
           _caddyPrivileges.remove(session.id);
           _caddySudoPasswords.remove(session.id);
           throw CaddySudoPasswordRequired(
@@ -1350,8 +1378,8 @@ class SystemManagementService {
     }
     try {
       final values = await Future.wait<String>([
-        utf8.decoder.bind(process.stdout).join(),
-        utf8.decoder.bind(process.stderr).join(),
+        const Utf8Decoder(allowMalformed: true).bind(process.stdout).join(),
+        const Utf8Decoder(allowMalformed: true).bind(process.stderr).join(),
       ]).timeout(timeout);
       await process.done.timeout(const Duration(seconds: 2));
       final result = _RemoteResult(
@@ -1369,8 +1397,9 @@ class SystemManagementService {
       }
       return result;
     } on TimeoutException {
-      process.close();
       throw TimeoutException('远程系统管理命令执行超时');
+    } finally {
+      process.close();
     }
   }
 
@@ -1607,7 +1636,7 @@ const _processListCommand =
     'LC_ALL=C ps -eo pid=,ppid=,user=,stat=,pcpu=,pmem=,rss=,vsz=,etime=,comm=,args= 2>/dev/null || LC_ALL=C ps ww 2>/dev/null || LC_ALL=C ps 2>/dev/null';
 
 const _serviceListMarker = '__NETCATTY_SERVICE_METADATA__';
-final _validServiceName = RegExp(r'^[a-zA-Z0-9_.:@+\-]{1,160}$');
+final _validServiceName = RegExp(r'^[a-zA-Z0-9_.:@+][a-zA-Z0-9_.:@+\-]{0,159}$');
 final _validCaddyId = RegExp(r'^[a-z0-9][a-z0-9-]{0,63}$');
 final _caddyBeginPattern = RegExp(
   r'^# netcatty-begin: ([a-z0-9][a-z0-9-]{0,63})$',

@@ -256,14 +256,24 @@ class _TerminalPaneState extends State<_TerminalPane> {
     super.dispose();
   }
 
+  bool _restoreScrollScheduled = false;
+
   void _onTerminalChanged() {
     final pinned = _pinnedHistoryOffset;
-    if (pinned != null && _scrollController.hasClients) {
+    if (pinned != null &&
+        _scrollController.hasClients &&
+        !_restoreScrollScheduled) {
+      _restoreScrollScheduled = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || !_scrollController.hasClients) return;
+        _restoreScrollScheduled = false;
+        final currentPinned = _pinnedHistoryOffset;
+        if (!mounted || currentPinned == null || !_scrollController.hasClients) {
+          return;
+        }
         final pos = _scrollController.position;
-        if ((pos.pixels - pinned).abs() > 4 && pinned <= pos.maxScrollExtent) {
-          _scrollController.jumpTo(pinned);
+        if ((pos.pixels - currentPinned).abs() > 4 &&
+            currentPinned <= pos.maxScrollExtent) {
+          _scrollController.jumpTo(currentPinned);
         }
       });
     }

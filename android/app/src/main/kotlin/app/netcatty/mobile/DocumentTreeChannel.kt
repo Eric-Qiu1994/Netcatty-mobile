@@ -36,12 +36,16 @@ class DocumentTreeChannel(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val preferences = activity.getSharedPreferences(PREFS, Activity.MODE_PRIVATE)
     private var pendingMount: MethodChannel.Result? = null
+    @Volatile
+    private var disposed = false
 
     init {
         channel.setMethodCallHandler(::handleCall)
     }
 
     fun dispose() {
+        disposed = true
+        pendingMount = null
         channel.setMethodCallHandler(null)
         executor.shutdown()
     }
@@ -89,7 +93,7 @@ class DocumentTreeChannel(
                 val tree = requireTree()
                 val path = requirePath(call, "path")
                 val document = if (path == "/") {
-                    queryDocument(rootDocument(tree))
+                    queryDocument(tree, rootDocument(tree))
                 } else {
                     val (parentPath, name) = splitParent(path)
                     val parent = resolve(tree, parentPath)
@@ -152,17 +156,28 @@ class DocumentTreeChannel(
                 putExtra(DocumentsContract.EXTRA_INITIAL_URI, it)
             }
         }
-        activity.startActivityForResult(intent, REQUEST_MOUNT_TREE)
+        try {
+            activity.startActivityForResult(intent, REQUEST_MOUNT_TREE)
+        } catch (error: Exception) {
+            pendingMount = null
+            result.error("mount_unavailable", error.message ?: "无法打开系统目录选择器", null)
+        }
     }
 
     private fun runIo(result: MethodChannel.Result, action: () -> Any?) {
         executor.execute {
             try {
                 val value = action()
-                mainHandler.post { result.success(value) }
+                if (!disposed) {
+                    mainHandler.post { if (!disposed) result.success(value) }
+                }
             } catch (error: Exception) {
-                mainHandler.post {
-                    result.error("storage_error", error.message ?: error.toString(), null)
+                if (!disposed) {
+                    mainHandler.post {
+                        if (!disposed) {
+                            result.error("storage_error", error.message ?: error.toString(), null)
+                        }
+                    }
                 }
             }
         }
@@ -183,7 +198,7 @@ class DocumentTreeChannel(
         val root = rootDocument(treeUri)
         return mapOf(
             "mounted" to true,
-            "name" to queryDocument(root).name,
+            "name" to queryDocument(treeUri, root).name,
         )
     }
 
@@ -209,11 +224,16 @@ class DocumentTreeChannel(
         val document = resolve(requireTree(), path)
         if (document.isDirectory) throw IllegalArgumentException("无法把目录作为文件读取")
         val target = File.createTempFile("netcatty-saf-", ".tmp", activity.cacheDir)
-        activity.contentResolver.openInputStream(document.uri).use { input ->
-            if (input == null) throw IllegalStateException("无法打开手机文件")
-            target.outputStream().use { output -> input.copyTo(output) }
+        try {
+            activity.contentResolver.openInputStream(document.uri).use { input ->
+                if (input == null) throw IllegalStateException("无法打开手机文件")
+                target.outputStream().use { output -> input.copyTo(output) }
+            }
+            return target.absolutePath
+        } catch (error: Exception) {
+            target.delete()
+            throw error
         }
-        return target.absolutePath
     }
 
     private fun copyFromCache(path: String, cachePath: String, append: Boolean) {
@@ -232,7 +252,7 @@ class DocumentTreeChannel(
                 mime,
                 name,
             ) ?: throw IllegalStateException("无法创建手机文件")
-            target = queryDocument(uri)
+            target = queryDocument(tree, uri)
         }
         val mode = if (append) "wa" else "wt"
         activity.contentResolver.openOutputStream(target.uri, mode).use { output ->
@@ -279,7 +299,7 @@ class DocumentTreeChannel(
         ?: throw IllegalStateException("请先选择并挂载手机目录")
 
     private fun resolve(tree: Uri, path: String): DocumentInfo {
-        var current = queryDocument(rootDocument(tree))
+        var current = queryDocument(tree, rootDocument(tree))
         for (segment in pathSegments(path)) {
             current = findChild(tree, current.uri, segment)
                 ?: throw IllegalArgumentException("手机目录中的路径不存在：$path")
@@ -302,9 +322,9 @@ class DocumentTreeChannel(
         return result
     }
 
-    private fun queryDocument(uri: Uri): DocumentInfo {
+    private fun queryDocument(tree: Uri, uri: Uri): DocumentInfo {
         activity.contentResolver.query(uri, PROJECTION, null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) return documentFromCursor(uri, cursor)
+            if (cursor.moveToFirst()) return documentFromCursor(tree, cursor)
         }
         throw IllegalArgumentException("无法读取手机文件信息")
     }

@@ -234,6 +234,7 @@ class SshService {
             keyboardInteractive,
             preloadedIdentities: identities,
           );
+          transport = null;
           clients.add(client);
           pending.clients.add(client);
           pending.throwIfCancelled();
@@ -355,7 +356,11 @@ class SshService {
           );
         }
         return request.prompts
-            .map((prompt) => prompt.echo ? '' : (host.password ?? ''))
+            .map(
+              (prompt) => prompt.echo || host.authMethod == HostAuthMethod.key
+                  ? ''
+                  : (host.password ?? ''),
+            )
             .toList();
       },
       keepAliveInterval: Duration(
@@ -449,9 +454,10 @@ class SshService {
     try {
       switch (proxy.type) {
         case ProxyType.http:
-          await _connectHttpProxy(socket, cursor, proxy, host);
+          await _connectHttpProxy(socket, cursor, proxy, host).timeout(timeout);
         case ProxyType.socks5:
-          await _connectSocksProxy(socket, cursor, proxy, host);
+          await _connectSocksProxy(socket, cursor, proxy, host)
+              .timeout(timeout);
       }
       return _ProxySshSocket(socket, cursor);
     } catch (_) {
@@ -467,6 +473,9 @@ class SshService {
     HostProfile target,
   ) async {
     final host = normalizeConnectHost(target.hostname);
+    if (host.isEmpty || RegExp(r'[\r\n\x00\s]').hasMatch(host)) {
+      throw const FormatException('目标主机名包含非法字符');
+    }
     final parsed = InternetAddress.tryParse(host);
     final formattedHost =
         parsed?.type == InternetAddressType.IPv6 ? '[$host]' : host;
@@ -618,6 +627,10 @@ class SshService {
         if (visible.isNotEmpty) visibleStream.add(visible);
       },
       onDone: visibleStream.close,
+      onError: (Object _) {
+        if (!visibleStream.isClosed) visibleStream.close();
+      },
+      cancelOnError: true,
     );
     return ActiveTerminalSession(
       id: sessionId,
@@ -898,15 +911,20 @@ HostProfile resolveHostWithGroupDefaults(
   return HostProfile(merged);
 }
 
+String _sanitizeRdpField(String value) =>
+    value.replaceAll(RegExp(r'[\r\n\x00]'), '').trim();
+
 String buildRdpFileContent(HostProfile host) {
-  final rawHost = normalizeConnectHost(host.hostname);
+  final rawHost = _sanitizeRdpField(normalizeConnectHost(host.hostname));
   final formattedHost = rawHost.contains(':') ? '[$rawHost]' : rawHost;
   final rdpCfg = host.data['rdpConfig'];
-  final domain = rdpCfg is Map ? rdpCfg['domain']?.toString().trim() : null;
+  final rawDomain = rdpCfg is Map ? rdpCfg['domain']?.toString() : null;
+  final domain = rawDomain == null ? null : _sanitizeRdpField(rawDomain);
+  final username = _sanitizeRdpField(host.username);
   final lines = <String>[
     'full address:s:$formattedHost:${host.port}',
     'server port:i:${host.port}',
-    if (host.username.isNotEmpty) 'username:s:${host.username}',
+    if (username.isNotEmpty) 'username:s:$username',
     if (domain != null && domain.isNotEmpty) 'domain:s:$domain',
     'prompt for credentials:i:1',
     'use redirection server name:i:1',

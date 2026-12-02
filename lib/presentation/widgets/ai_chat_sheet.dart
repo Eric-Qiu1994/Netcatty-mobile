@@ -171,6 +171,7 @@ class _AiChatSheetState extends State<AiChatSheet> {
     _scrollToBottom();
     try {
       await _compact(token);
+      if (!mounted) return;
       token.check();
       final history = _filteredHistory(_messages);
       setState(() {
@@ -259,6 +260,7 @@ class _AiChatSheetState extends State<AiChatSheet> {
         cancellation: token,
         supportsReasoning: _profile?.reasoning ?? true);
     token.check();
+    if (!mounted) return;
     if (result.content.length > 6000) throw StateError('对话摘要过长，请重试或开启新对话');
     setState(() {
       _summary = result.content;

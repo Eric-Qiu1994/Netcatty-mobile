@@ -75,7 +75,7 @@ class VaultRepository {
     return repository;
   }
 
-  Stream<VaultData> get changes => _changes.stream.map((event) => event.vault);
+  Future<void> dispose() => _changes.close();
 
   /// Emits only user-originated mutations. Cloud sync listens to this stream
   /// so applying a downloaded vault never schedules an upload loop.
@@ -120,6 +120,7 @@ class VaultRepository {
       ...vault.hosts.map(_loadHostSecrets),
       ...vault.keys.map(_loadKeySecrets),
       ...vault.proxyProfiles.map(_loadProxySecrets),
+      _loadExtraSecrets(vault),
     ]);
     // A metadata-only edit (for example a snippet mutation) may complete while
     // platform keychain reads are still in flight. Keep that newer snapshot;
@@ -183,14 +184,214 @@ class VaultRepository {
     }
   }
 
+  static String? _extraItemKey(Map<dynamic, dynamic> item) {
+    final id = item['id']?.toString().trim();
+    if (id != null && id.isNotEmpty) return id;
+    final path = item['path']?.toString().trim();
+    if (path != null && path.isNotEmpty) return path;
+    return null;
+  }
+
+  Future<void> _loadExtraSecrets(VaultData vault) async {
+    final rawGroupConfigs = vault.extras['groupConfigs'];
+    if (rawGroupConfigs is List) {
+      final hydrated = <dynamic>[];
+      for (final item in rawGroupConfigs) {
+        if (item is! Map) {
+          hydrated.add(item);
+          continue;
+        }
+        final copy = Map<String, dynamic>.from(item);
+        final keyId = _extraItemKey(copy);
+        if (keyId != null) {
+          final values = await Future.wait([
+            _secureStorage.read(key: 'groupConfig.$keyId.password'),
+            _secureStorage.read(key: 'groupConfig.$keyId.rdpPassword'),
+            _secureStorage.read(key: 'groupConfig.$keyId.vncPassword'),
+            _secureStorage.read(key: 'groupConfig.$keyId.proxyPassword'),
+          ]);
+          if (values[0] != null) copy['password'] = values[0];
+          if (values[1] != null && copy['rdpConfig'] is Map) {
+            copy['rdpConfig'] = {
+              ...Map<String, dynamic>.from(copy['rdpConfig'] as Map),
+              'password': values[1],
+            };
+          }
+          if (values[2] != null && copy['vncConfig'] is Map) {
+            copy['vncConfig'] = {
+              ...Map<String, dynamic>.from(copy['vncConfig'] as Map),
+              'password': values[2],
+            };
+          }
+          if (values[3] != null && copy['proxyConfig'] is Map) {
+            copy['proxyConfig'] = {
+              ...Map<String, dynamic>.from(copy['proxyConfig'] as Map),
+              'password': values[3],
+            };
+          }
+        }
+        hydrated.add(copy);
+      }
+      vault.extras['groupConfigs'] = hydrated;
+    }
+
+    final rawIdentities = vault.extras['identities'];
+    if (rawIdentities is List) {
+      final hydrated = <dynamic>[];
+      for (final item in rawIdentities) {
+        if (item is! Map) {
+          hydrated.add(item);
+          continue;
+        }
+        final copy = Map<String, dynamic>.from(item);
+        final keyId = _extraItemKey(copy);
+        if (keyId != null) {
+          final values = await Future.wait([
+            _secureStorage.read(key: 'identity.$keyId.password'),
+            _secureStorage.read(key: 'identity.$keyId.passphrase'),
+            _secureStorage.read(key: 'identity.$keyId.privateKey'),
+          ]);
+          if (values[0] != null) copy['password'] = values[0];
+          if (values[1] != null) copy['passphrase'] = values[1];
+          if (values[2] != null) copy['privateKey'] = values[2];
+        }
+        hydrated.add(copy);
+      }
+      vault.extras['identities'] = hydrated;
+    }
+  }
+
+  Future<void> _saveExtraSecrets(VaultData vault) async {
+    final rawGroupConfigs = vault.extras['groupConfigs'];
+    if (rawGroupConfigs is List) {
+      for (final item in rawGroupConfigs) {
+        if (item is! Map) continue;
+        final keyId = _extraItemKey(item);
+        if (keyId == null) continue;
+        await _writeSecret(
+          'groupConfig.$keyId.password',
+          item['password']?.toString(),
+        );
+        final rdp = item['rdpConfig'];
+        await _writeSecret(
+          'groupConfig.$keyId.rdpPassword',
+          rdp is Map ? rdp['password']?.toString() : null,
+        );
+        final vnc = item['vncConfig'];
+        await _writeSecret(
+          'groupConfig.$keyId.vncPassword',
+          vnc is Map ? vnc['password']?.toString() : null,
+        );
+        final proxy = item['proxyConfig'];
+        await _writeSecret(
+          'groupConfig.$keyId.proxyPassword',
+          proxy is Map ? proxy['password']?.toString() : null,
+        );
+      }
+    }
+    final rawIdentities = vault.extras['identities'];
+    if (rawIdentities is List) {
+      for (final item in rawIdentities) {
+        if (item is! Map) continue;
+        final keyId = _extraItemKey(item);
+        if (keyId == null) continue;
+        await _writeSecret(
+          'identity.$keyId.password',
+          item['password']?.toString(),
+        );
+        await _writeSecret(
+          'identity.$keyId.passphrase',
+          item['passphrase']?.toString(),
+        );
+        await _writeSecret(
+          'identity.$keyId.privateKey',
+          item['privateKey']?.toString(),
+        );
+      }
+    }
+  }
+
+  Future<void> _deleteRemovedExtraSecrets(
+    VaultData previous,
+    VaultData current,
+  ) async {
+    final currentGroupIds = <String>{};
+    if (current.extras['groupConfigs'] is List) {
+      for (final item in current.extras['groupConfigs'] as List) {
+        if (item is Map) {
+          final keyId = _extraItemKey(item);
+          if (keyId != null) currentGroupIds.add(keyId);
+        }
+      }
+    }
+    if (previous.extras['groupConfigs'] is List) {
+      for (final item in previous.extras['groupConfigs'] as List) {
+        if (item is Map) {
+          final keyId = _extraItemKey(item);
+          if (keyId != null && !currentGroupIds.contains(keyId)) {
+            await _secureStorage.delete(key: 'groupConfig.$keyId.password');
+            await _secureStorage.delete(key: 'groupConfig.$keyId.rdpPassword');
+            await _secureStorage.delete(key: 'groupConfig.$keyId.vncPassword');
+            await _secureStorage.delete(
+              key: 'groupConfig.$keyId.proxyPassword',
+            );
+          }
+        }
+      }
+    }
+    final currentIdentityIds = <String>{};
+    if (current.extras['identities'] is List) {
+      for (final item in current.extras['identities'] as List) {
+        if (item is Map) {
+          final keyId = _extraItemKey(item);
+          if (keyId != null) currentIdentityIds.add(keyId);
+        }
+      }
+    }
+    if (previous.extras['identities'] is List) {
+      for (final item in previous.extras['identities'] as List) {
+        if (item is Map) {
+          final keyId = _extraItemKey(item);
+          if (keyId != null && !currentIdentityIds.contains(keyId)) {
+            await _secureStorage.delete(key: 'identity.$keyId.password');
+            await _secureStorage.delete(key: 'identity.$keyId.passphrase');
+            await _secureStorage.delete(key: 'identity.$keyId.privateKey');
+          }
+        }
+      }
+    }
+  }
+
   Future<void> saveVault(VaultData vault, {bool remote = false}) async {
     final activeLoad = _vaultLoad;
     if (activeLoad != null) await activeLoad;
     final previousRaw = _preferences.getString(_vaultKey);
-    if (previousRaw != null) {
-      final previous = VaultData.fromJson(
-        jsonDecode(previousRaw) as Map<String, dynamic>,
+    final previous = previousRaw == null
+        ? null
+        : VaultData.fromJson(
+            jsonDecode(previousRaw) as Map<String, dynamic>,
+          );
+    for (final host in vault.hosts) {
+      await _writeSecret('host.${host.id}.password', host.password);
+      await _writeSecret(
+        'host.${host.id}.telnetPassword',
+        host.data['telnetPassword']?.toString(),
       );
+      final proxy = host.proxyConfig;
+      await _writeSecret('host.${host.id}.proxyPassword', proxy?.password);
+    }
+    for (final key in vault.keys) {
+      await _writeSecret('key.${key.id}.private', key.privateKey);
+      await _writeSecret('key.${key.id}.passphrase', key.passphrase);
+    }
+    for (final profile in vault.proxyProfiles) {
+      final config = profile.config;
+      await _writeSecret('proxy.${profile.id}.password', config?.password);
+    }
+    await _saveExtraSecrets(vault);
+    final sanitized = _withoutSecrets(vault);
+    await _preferences.setString(_vaultKey, jsonEncode(sanitized.toJson()));
+    if (previous != null) {
       final hostIds = vault.hosts.map((value) => value.id).toSet();
       final keyIds = vault.keys.map((value) => value.id).toSet();
       final proxyIds = vault.proxyProfiles.map((value) => value.id).toSet();
@@ -212,26 +413,8 @@ class VaultRepository {
         await _secureStorage.delete(key: 'key.${key.id}.private');
         await _secureStorage.delete(key: 'key.${key.id}.passphrase');
       }
+      await _deleteRemovedExtraSecrets(previous, vault);
     }
-    for (final host in vault.hosts) {
-      await _writeSecret('host.${host.id}.password', host.password);
-      await _writeSecret(
-        'host.${host.id}.telnetPassword',
-        host.data['telnetPassword']?.toString(),
-      );
-      final proxy = host.proxyConfig;
-      await _writeSecret('host.${host.id}.proxyPassword', proxy?.password);
-    }
-    for (final key in vault.keys) {
-      await _writeSecret('key.${key.id}.private', key.privateKey);
-      await _writeSecret('key.${key.id}.passphrase', key.passphrase);
-    }
-    for (final profile in vault.proxyProfiles) {
-      final config = profile.config;
-      await _writeSecret('proxy.${profile.id}.password', config?.password);
-    }
-    final sanitized = _withoutSecrets(vault);
-    await _preferences.setString(_vaultKey, jsonEncode(sanitized.toJson()));
     _cachedVault = vault;
     _vaultSecretsLoaded = true;
     _changes.add(VaultChange(
@@ -277,6 +460,30 @@ class VaultRepository {
             Map<String, dynamic>.from(profile.data['config'] as Map)
               ..remove('password');
       }
+    }
+    if (sanitized.extras['groupConfigs'] is List) {
+      sanitized.extras['groupConfigs'] =
+          (sanitized.extras['groupConfigs'] as List).map((item) {
+        if (item is! Map) return item;
+        final copy = Map<String, dynamic>.from(item)..remove('password');
+        for (final key in const ['rdpConfig', 'vncConfig', 'proxyConfig']) {
+          if (copy[key] is Map) {
+            copy[key] = Map<String, dynamic>.from(copy[key] as Map)
+              ..remove('password');
+          }
+        }
+        return copy;
+      }).toList(growable: false);
+    }
+    if (sanitized.extras['identities'] is List) {
+      sanitized.extras['identities'] =
+          (sanitized.extras['identities'] as List).map((item) {
+        if (item is! Map) return item;
+        return Map<String, dynamic>.from(item)
+          ..remove('password')
+          ..remove('passphrase')
+          ..remove('privateKey');
+      }).toList(growable: false);
     }
     return sanitized;
   }
@@ -443,12 +650,39 @@ class VaultRepository {
         .toList(growable: false);
   }
 
-  Future<SyncVersionCheckpoint?> loadSyncVersionCheckpoint() async {
-    final raw = _preferences.getString(_syncVersionKey);
-    if (raw == null) return null;
+  Map<String, dynamic> _readTargetMap(String key) {
+    final raw = _preferences.getString(key);
+    if (raw == null) return <String, dynamic>{};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return <String, dynamic>{};
+      if (decoded['targets'] is Map) {
+        return Map<String, dynamic>.from(decoded['targets'] as Map);
+      }
+      final legacyTarget = decoded['target']?.toString() ?? '';
+      if (legacyTarget.isNotEmpty) {
+        return <String, dynamic>{
+          legacyTarget: Map<String, dynamic>.from(decoded),
+        };
+      }
+    } on Object {
+      // Ignore malformed stored sync metadata.
+    }
+    return <String, dynamic>{};
+  }
+
+  Future<SyncVersionCheckpoint?> loadSyncVersionCheckpoint({
+    String? target,
+  }) async {
+    final map = _readTargetMap(_syncVersionKey);
+    if (map.isEmpty) return null;
+    final entry = target != null
+        ? map[target]
+        : (map.length == 1 ? map.values.first : map.values.last);
+    if (entry is! Map) return null;
     try {
       final checkpoint = SyncVersionCheckpoint.fromJson(
-        jsonDecode(raw) as Map<String, dynamic>,
+        Map<String, dynamic>.from(entry),
       );
       return checkpoint.target.isEmpty ||
               checkpoint.version < 0 ||
@@ -462,28 +696,59 @@ class VaultRepository {
 
   Future<void> saveSyncVersionCheckpoint(
     SyncVersionCheckpoint checkpoint,
-  ) =>
-      _preferences.setString(
-        _syncVersionKey,
-        jsonEncode(checkpoint.toJson()),
-      );
-
-  Future<void> clearSyncVersionCheckpoint() =>
-      _preferences.remove(_syncVersionKey);
-
-  // Contains only an encrypted replica/baseline bundle, never plaintext secrets.
-  Future<Map<String, dynamic>?> loadPendingSyncReplica() async {
-    final raw = _preferences.getString(_syncReplicaKey);
-    return raw == null
-        ? null
-        : Map<String, dynamic>.from(jsonDecode(raw) as Map);
+  ) {
+    final map = _readTargetMap(_syncVersionKey);
+    map[checkpoint.target] = checkpoint.toJson();
+    return _preferences.setString(
+      _syncVersionKey,
+      jsonEncode({'targets': map}),
+    );
   }
 
-  Future<void> savePendingSyncReplica(Map<String, dynamic> value) =>
-      _preferences.setString(_syncReplicaKey, jsonEncode(value));
+  Future<void> clearSyncVersionCheckpoint({String? target}) {
+    if (target == null) return _preferences.remove(_syncVersionKey);
+    final map = _readTargetMap(_syncVersionKey)..remove(target);
+    if (map.isEmpty) return _preferences.remove(_syncVersionKey);
+    return _preferences.setString(
+      _syncVersionKey,
+      jsonEncode({'targets': map}),
+    );
+  }
 
-  Future<void> clearPendingSyncReplica() =>
-      _preferences.remove(_syncReplicaKey);
+  // Contains only an encrypted replica/baseline bundle, never plaintext secrets.
+  Future<Map<String, dynamic>?> loadPendingSyncReplica({
+    String? target,
+  }) async {
+    final map = _readTargetMap(_syncReplicaKey);
+    if (map.isEmpty) return null;
+    final entry = target != null
+        ? map[target]
+        : (map.length == 1 ? map.values.first : map.values.last);
+    return entry is Map ? Map<String, dynamic>.from(entry) : null;
+  }
+
+  Future<void> savePendingSyncReplica(Map<String, dynamic> value) {
+    final target = value['target']?.toString() ?? '';
+    if (target.isEmpty) {
+      return _preferences.setString(_syncReplicaKey, jsonEncode(value));
+    }
+    final map = _readTargetMap(_syncReplicaKey);
+    map[target] = value;
+    return _preferences.setString(
+      _syncReplicaKey,
+      jsonEncode({'targets': map}),
+    );
+  }
+
+  Future<void> clearPendingSyncReplica({String? target}) {
+    if (target == null) return _preferences.remove(_syncReplicaKey);
+    final map = _readTargetMap(_syncReplicaKey)..remove(target);
+    if (map.isEmpty) return _preferences.remove(_syncReplicaKey);
+    return _preferences.setString(
+      _syncReplicaKey,
+      jsonEncode({'targets': map}),
+    );
+  }
 
   Future<String?> readMasterPassword() =>
       _secureStorage.read(key: _masterPasswordKey);

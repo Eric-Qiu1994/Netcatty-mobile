@@ -105,12 +105,19 @@ class S3SyncClient {
       return http.Response.fromStream(await _client.send(request));
     }
 
+    final expectedPort = signed.uri.hasPort
+        ? signed.uri.port
+        : (signed.uri.scheme == 'https' ? 443 : 80);
     final native = io.HttpClient()
+      ..connectionTimeout = const Duration(seconds: 25)
       ..badCertificateCallback =
-          (io.X509Certificate certificate, String host, int port) => true;
+          (io.X509Certificate certificate, String host, int port) =>
+              host == signed.uri.host && port == expectedPort;
     final insecureClient = IOClient(native);
     try {
-      return http.Response.fromStream(await insecureClient.send(request));
+      return http.Response.fromStream(
+        await insecureClient.send(request).timeout(const Duration(seconds: 25)),
+      );
     } finally {
       insecureClient.close();
     }

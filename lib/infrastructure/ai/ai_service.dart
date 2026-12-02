@@ -53,12 +53,6 @@ class AiChatMessage {
       };
 }
 
-class AiSuggestion {
-  const AiSuggestion({required this.explanation, required this.command});
-  final String explanation;
-  final String command;
-}
-
 class AiService {
   AiService({
     http.Client? client,
@@ -127,7 +121,13 @@ class AiService {
     AiCancellation? cancellation,
     void Function(String)? onProgress,
   }) async {
-    final endpoint = settings.aiEndpoint.replaceFirst(RegExp(r'/$'), '');
+    final endpoint = settings.aiEndpoint.trim().replaceFirst(RegExp(r'/$'), '');
+    final requestUri = Uri.tryParse('$endpoint/chat/completions');
+    if (requestUri == null ||
+        (requestUri.scheme != 'https' && requestUri.scheme != 'http') ||
+        !requestUri.hasAuthority) {
+      throw const FormatException('AI API 地址无效，请检查以 http:// 或 https:// 开头');
+    }
     final recentHistory = history.length <= maxAiChatHistoryMessages
         ? history
         : history.sublist(history.length - maxAiChatHistoryMessages);
@@ -176,7 +176,7 @@ class AiService {
     final token = cancellation ?? AiCancellation();
     try {
       final content = await token.bind(_request(
-          Uri.parse('$endpoint/chat/completions'),
+          requestUri,
           apiKey,
           body,
           token,
@@ -247,6 +247,7 @@ class AiService {
       throw StateError('AI 请求失败 (${response.statusCode})：$hint');
     }
     if (!(response.headers['content-type'] ?? '')
+        .toLowerCase()
         .contains('text/event-stream')) {
       final raw = await response.stream.bytesToString().timeout(requestTimeout);
       return _responseContent(jsonDecode(raw));
@@ -262,10 +263,17 @@ class AiService {
         done = true;
         return;
       }
-      final decoded = jsonDecode(raw) as Map;
+      final Object? parsed;
+      try {
+        parsed = jsonDecode(raw);
+      } on FormatException {
+        return;
+      }
+      if (parsed is! Map) return;
+      final decoded = parsed;
       if (decoded['error'] != null) throw StateError('AI 流式响应失败，请重试');
       final choices = decoded['choices'];
-      if (choices is List && choices.isNotEmpty) {
+      if (choices is List && choices.isNotEmpty && choices.first is Map) {
         final choice = choices.first as Map;
         final delta = choice['delta'];
         if (delta is Map && delta['content'] != null) {
@@ -273,9 +281,10 @@ class AiService {
           if (output.length > 200000) throw StateError('AI 回复过长，已停止');
           onProgress?.call(_partialMessage(output.toString()));
         }
-        if (choice['finish_reason'] != null) {
-          if (choice['finish_reason'] != 'stop') {
-            throw StateError('AI 回复未完整结束 (${choice['finish_reason']})，请重试');
+        final finishReason = choice['finish_reason']?.toString();
+        if (finishReason != null && finishReason.isNotEmpty) {
+          if (finishReason != 'stop') {
+            throw StateError('AI 回复未完整结束 ($finishReason)，请重试');
           }
           done = true;
         }
@@ -347,25 +356,6 @@ class AiService {
       throw const FormatException('AI 返回了空回复');
     }
     return content;
-  }
-
-  Future<AiSuggestion> suggestCommand({
-    required String request,
-    required AppSettings settings,
-    required String apiKey,
-    required String hostSummary,
-  }) async {
-    final reply = await sendMessage(
-      request: request,
-      history: const [],
-      settings: settings,
-      apiKey: apiKey,
-      hostSummary: hostSummary,
-    );
-    return AiSuggestion(
-      explanation: reply.content,
-      command: reply.command ?? '',
-    );
   }
 
   static String _contentText(Object? content) {

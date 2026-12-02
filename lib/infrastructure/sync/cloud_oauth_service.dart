@@ -251,15 +251,23 @@ class CloudOAuthService {
     late final StreamSubscription<HttpRequest> subscription;
     subscription = server.listen((request) async {
       final path = request.uri.path;
-      if (path == '/favicon.ico') {
+      if (path != '/callback') {
         request.response.statusCode = HttpStatus.notFound;
-        await request.response.close();
+        try {
+          await request.response.close();
+        } on Object {
+          // Ignore client disconnect on stray requests.
+        }
         return;
       }
       final query = request.uri.queryParameters;
       if (!query.containsKey('code') && !query.containsKey('error')) {
         request.response.statusCode = HttpStatus.notFound;
-        await request.response.close();
+        try {
+          await request.response.close();
+        } on Object {
+          // Ignore client disconnect on stray requests.
+        }
         return;
       }
       request.response.headers.contentType = ContentType.html;
@@ -278,8 +286,12 @@ class CloudOAuthService {
           '<p>已完成授权，请返回 Netcatty Mobile。</p>'
           '</body></html>',
         );
-        await request.response.flush();
-        await request.response.close();
+        try {
+          await request.response.flush();
+          await request.response.close();
+        } on Object {
+          // Browser may close the connection immediately after receiving HTML.
+        }
         if (!completer.isCompleted) {
           onCodeReceived?.call();
           completer.complete(code);
@@ -292,9 +304,14 @@ class CloudOAuthService {
           '<h2>授权失败</h2><p>${htmlEscape.convert('$error')}</p>'
           '</body></html>',
         );
-        await request.response.flush();
-        await request.response.close();
-        if (!completer.isCompleted) {
+        try {
+          await request.response.flush();
+          await request.response.close();
+        } on Object {
+          // Ignore client disconnect.
+        }
+        // Only abort the flow when the provider returned an error for our own state.
+        if (query['state'] == pkce.state && !completer.isCompleted) {
           onCodeReceived?.call();
           completer.completeError(error);
         }
@@ -457,7 +474,10 @@ class CloudOAuthService {
     if (accessToken.isEmpty) {
       throw StateError('$label响应缺少 access_token');
     }
-    final expiresIn = (json['expires_in'] as num?)?.toInt() ?? 3600;
+    final rawExpiresIn = json['expires_in'];
+    final expiresIn = rawExpiresIn is num
+        ? rawExpiresIn.toInt()
+        : int.tryParse(rawExpiresIn?.toString() ?? '') ?? 3600;
     final expiresAt = DateTime.now().millisecondsSinceEpoch + expiresIn * 1000;
     final nextRefresh = json['refresh_token']?.toString();
     return CloudOAuthTokens(

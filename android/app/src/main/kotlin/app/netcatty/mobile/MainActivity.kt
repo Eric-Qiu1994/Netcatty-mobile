@@ -32,10 +32,15 @@ class MainActivity : FlutterActivity() {
                     val active = call.argument<Boolean>("active") == true
                     if (active) {
                         requestNotificationPermission()
-                        ContextCompat.startForegroundService(
-                            this,
-                            Intent(this, SshKeepAliveService::class.java),
-                        )
+                        try {
+                            ContextCompat.startForegroundService(
+                                this,
+                                Intent(this, SshKeepAliveService::class.java),
+                            )
+                        } catch (_: IllegalStateException) {
+                            // Android 12+ forbids starting FGS from background;
+                            // ignore rather than crashing the host activity.
+                        }
                     } else {
                         stopService(Intent(this, SshKeepAliveService::class.java))
                     }
@@ -57,14 +62,25 @@ class MainActivity : FlutterActivity() {
                             result.success(false)
                             return@setMethodCallHandler
                         }
-                        val width = (call.argument<Number>("aspectWidth")?.toInt() ?: 16)
+                        val rawWidth = (call.argument<Number>("aspectWidth")?.toInt() ?: 16)
                             .coerceAtLeast(1)
-                        val height = (call.argument<Number>("aspectHeight")?.toInt() ?: 9)
+                        val rawHeight = (call.argument<Number>("aspectHeight")?.toInt() ?: 9)
                             .coerceAtLeast(1)
-                        val params = PictureInPictureParams.Builder()
-                            .setAspectRatio(Rational(width, height))
-                            .build()
-                        result.success(enterPictureInPictureMode(params))
+                        val ratio = rawWidth.toDouble() / rawHeight.toDouble()
+                        val clamped = when {
+                            ratio > 2.39 -> Rational(239, 100)
+                            ratio < 1.0 / 2.39 -> Rational(100, 239)
+                            else -> Rational(rawWidth, rawHeight)
+                        }
+                        val entered = try {
+                            val params = PictureInPictureParams.Builder()
+                                .setAspectRatio(clamped)
+                                .build()
+                            enterPictureInPictureMode(params)
+                        } catch (_: Exception) {
+                            false
+                        }
+                        result.success(entered)
                     }
                     // Android displays the live Flutter surface, so it doesn't need
                     // the text frames used by iOS.

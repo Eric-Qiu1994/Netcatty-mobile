@@ -1127,6 +1127,10 @@ const englishReplacements = <(String, String)>[
   ('Gist 大文件读取失败', 'Unable to read the large Gist file'),
   ('AI 请求失败', 'AI request failed'),
   ('请先在设置中填写 AI API Key', 'Enter the AI API key in Settings first'),
+  (
+    '无法读取所选私钥文件，请确认其为 UTF-8 文本',
+    'Unable to read the selected private key file. Ensure it is UTF-8 text'
+  ),
   ('为 ', 'Generate a secure operations command for '),
   ('生成安全的运维命令。执行前会让你确认', '. You will confirm it before execution'),
   ('仅粘贴', 'Paste only'),
@@ -1167,6 +1171,51 @@ const englishReplacements = <(String, String)>[
   ('本地转发', 'Local forwarding'),
   ('端口转发', 'Port forwarding'),
   ('目标主机名过长', 'Target hostname is too long'),
+  ('目标主机名包含非法字符', 'Target hostname contains invalid characters'),
+  (
+    'AI API 地址无效，请检查以 http:// 或 https:// 开头',
+    'Invalid AI API endpoint. Check that it starts with http:// or https://'
+  ),
+  (
+    'VNC 服务器未启用密码认证，已拒绝降级为无认证连接',
+    'The VNC server does not require a password; refusing to downgrade to no-auth'
+  ),
+  ('VNC 桌面名称长度超出限制：', 'VNC desktop name length exceeds limit: '),
+  (
+    'VNC 服务器返回了无效或过大的屏幕尺寸：',
+    'The VNC server returned an invalid or oversized framebuffer: '
+  ),
+  ('VNC 帧更新区域超出屏幕范围：', 'VNC framebuffer update exceeds screen bounds: '),
+  ('VNC 剪贴板消息过大：', 'VNC clipboard message is too large: '),
+  ('不支持的 VNC 服务端消息类型：', 'Unsupported VNC server message type: '),
+  ('非法的文件名：', 'Invalid file name: '),
+  ('目标路径超出授权目录范围', 'Target path is outside the authorized directory'),
+  ('续传文件不存在或已被移除', 'Resume partial file does not exist or was removed'),
+  (
+    'GitHub 授权响应格式无效，请重试',
+    'Invalid GitHub authorization response. Please try again'
+  ),
+  (
+    '无法连接 GitHub，请检查网络或证书设置后重试',
+    'Unable to connect to GitHub. Check your network or certificate settings and retry'
+  ),
+  ('确认覆盖本地保险箱？', 'Overwrite local vault?'),
+  ('确认导入', 'Confirm import'),
+  ('将导入 ', 'Will import '),
+  (' 台主机、', ' hosts, '),
+  (' 个私钥和 ', ' private keys, and '),
+  (' 条命令片段。', ' snippets.'),
+  ('这会替换当前本地全部数据（现有 ', 'This will replace all current local data (currently '),
+  (' 个私钥），且无法撤销。', ' private keys) and cannot be undone.'),
+  ('已复制 RDP 密码', 'Copied RDP password'),
+  ('复制密码', 'Copy password'),
+  ('删除 SSH 私钥？', 'Delete SSH private key?'),
+  ('确定删除私钥「', 'Delete private key "'),
+  ('」吗？删除后无法恢复。', '"? This cannot be undone.'),
+  (
+    '无法读取所选私钥文件，请确认其为 UTF-8 文本',
+    'Unable to read the selected private key file. Ensure it is UTF-8 text'
+  ),
   ('代理响应头过长', 'Proxy response headers are too large'),
   (
     '代理在握手完成前关闭了连接',

@@ -486,7 +486,12 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
         ) ??
         false;
     if (!close || !mounted) return;
-    await ref.read(sessionControllerProvider.notifier).close(index);
+    final currentIndex = ref
+        .read(sessionControllerProvider)
+        .sessions
+        .indexWhere((value) => value.id == session.id);
+    if (currentIndex < 0) return;
+    await ref.read(sessionControllerProvider.notifier).close(currentIndex);
   }
 
   Future<void> _openManagedTerminal(

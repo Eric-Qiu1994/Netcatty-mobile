@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
@@ -68,6 +69,8 @@ class UpdateCheckService {
       throw const UpdateCheckException('检查更新超时，请稍后重试');
     } on http.ClientException {
       throw const UpdateCheckException('无法连接 GitHub，请检查网络后重试');
+    } on IOException {
+      throw const UpdateCheckException('无法连接 GitHub，请检查网络或证书设置后重试');
     }
 
     if (response.statusCode < 200 || response.statusCode >= 300) {

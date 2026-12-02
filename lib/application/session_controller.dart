@@ -254,12 +254,25 @@ class SessionController extends StateNotifier<SessionState> {
             keyboardInteractive: old.keyboardInteractive,
             terminal: old.terminal,
           );
+          if (!mounted) {
+            await replacement.close();
+            return;
+          }
           final sessions = [...state.sessions];
           final current = sessions.indexWhere((value) => value.id == old.id);
-          if (current >= 0) sessions[current] = replacement;
+          if (current < 0) {
+            await replacement.close();
+            continue;
+          }
+          old.monitor?.stop();
+          old.abort();
+          old.input.dispose();
+          sessions[current] = replacement;
           state = state.copyWith(
             sessions: sessions,
-            activeIndex: state.activeIndex.clamp(0, sessions.length - 1),
+            activeIndex: sessions.isEmpty
+                ? 0
+                : state.activeIndex.clamp(0, sessions.length - 1),
             error: null,
           );
           _watchSession(replacement);
@@ -461,7 +474,6 @@ class SessionController extends StateNotifier<SessionState> {
     if (index < 0 || index >= state.sessions.length) return;
     final sessions = [...state.sessions];
     final removed = sessions.removeAt(index);
-    await removed.close();
     var activeIndex = state.activeIndex;
     if (index < activeIndex) {
       activeIndex--;
@@ -477,6 +489,7 @@ class SessionController extends StateNotifier<SessionState> {
       _backgroundMaintenanceTimer?.cancel();
       _backgroundMaintenanceTimer = null;
     }
+    await removed.close();
   }
 
   void send(String text, {bool enter = false}) {
@@ -516,11 +529,32 @@ class SessionController extends StateNotifier<SessionState> {
       return '命令已发送到非 SSH 终端，无法直接读取返回值。';
     }
     session.terminal.write('\r\n\$ $command\r\n');
+    const maxChars = 12000;
+    Future<String> collectBounded(Stream<List<int>> stream) async {
+      final buffer = StringBuffer();
+      var truncated = false;
+      await for (final chunk
+          in const Utf8Decoder(allowMalformed: true).bind(stream)) {
+        if (buffer.length < maxChars) {
+          final remaining = maxChars - buffer.length;
+          if (chunk.length <= remaining) {
+            buffer.write(chunk);
+          } else {
+            buffer.write(chunk.substring(0, remaining));
+            truncated = true;
+          }
+        } else {
+          truncated = true;
+        }
+      }
+      return truncated ? '${buffer.toString()}\n...[output truncated]' : buffer.toString();
+    }
+
     final process = await client.execute(command);
     try {
       final outputs = await Future.wait<String>([
-        utf8.decoder.bind(process.stdout).join(),
-        utf8.decoder.bind(process.stderr).join(),
+        collectBounded(process.stdout),
+        collectBounded(process.stderr),
       ]).timeout(timeout);
       await process.done.timeout(const Duration(seconds: 2));
       final stdoutText = outputs[0];
@@ -534,14 +568,14 @@ class SessionController extends StateNotifier<SessionState> {
         if (!combined.endsWith('\n')) session.terminal.write('\r\n');
       }
       final code = process.exitCode ?? 0;
-      const maxChars = 12000;
       final trimmed = combined.length > maxChars
           ? '${combined.substring(0, maxChars)}\n...[output truncated]'
           : combined;
       return 'exitCode=$code\n${trimmed.trimRight()}';
     } on TimeoutException {
-      process.close();
       throw TimeoutException('命令执行超时（>${timeout.inSeconds}s）');
+    } finally {
+      process.close();
     }
   }
 
@@ -549,6 +583,7 @@ class SessionController extends StateNotifier<SessionState> {
   void dispose() {
     for (final session in state.sessions) {
       session.monitor?.stop();
+      unawaited(session.close());
     }
     _backgroundMaintenanceTimer?.cancel();
     super.dispose();

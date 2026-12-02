@@ -59,8 +59,14 @@ class _ServerNetworkChartState extends State<ServerNetworkChart> {
             });
           },
           onPointerMove: (event) {
-            if (event.pointer == _pointer) {
-              setState(() => position(event.localPosition));
+            if (event.pointer == _pointer && width > 0) {
+              final nextFraction = (event.localPosition.dx / width).clamp(0.0, 1.0);
+              final nextSelected = timeline.nearest(nextFraction);
+              if (!identical(nextSelected, selected)) {
+                setState(() => _fraction = nextFraction);
+              } else {
+                _fraction = nextFraction;
+              }
             }
           },
           onPointerUp: (event) {
@@ -251,7 +257,12 @@ class _NetworkPlot extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _NetworkPlot oldDelegate) => true;
+  bool shouldRepaint(covariant _NetworkPlot oldDelegate) =>
+      oldDelegate.timeline.samples != timeline.samples ||
+      oldDelegate.selected != selected ||
+      oldDelegate.rxColor != rxColor ||
+      oldDelegate.txColor != txColor ||
+      oldDelegate.gridColor != gridColor;
 }
 
 String _time(DateTime time) {

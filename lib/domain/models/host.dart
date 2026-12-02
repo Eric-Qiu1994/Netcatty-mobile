@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'server_stats.dart';
 
 enum HostProtocol { ssh, telnet, mosh, rdp, vnc }
@@ -201,7 +199,8 @@ class HostProfile {
   Map<String, dynamic> toJson() => Map<String, dynamic>.from(data);
 
   @override
-  String toString() => jsonEncode(data);
+  String toString() =>
+      'HostProfile(id: $id, label: $label, host: $hostname:$port, protocol: ${protocol.name})';
 }
 
 class SshKeyProfile {

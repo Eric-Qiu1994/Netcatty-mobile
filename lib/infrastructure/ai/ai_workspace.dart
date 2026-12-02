@@ -85,14 +85,31 @@ class AiWorkspace {
     return next;
   }
 
+  static List<AiProviderProfile> _decodeProfiles(String? raw) {
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return [];
+      final result = <AiProviderProfile>[];
+      for (final item in decoded) {
+        if (item is! Map) continue;
+        try {
+          result.add(
+            AiProviderProfile.fromJson(Map<String, dynamic>.from(item)),
+          );
+        } on Object {
+          // Skip malformed profile entries.
+        }
+      }
+      return result;
+    } on Object {
+      return [];
+    }
+  }
+
   Future<List<AiProviderProfile>> profiles() async {
     await _pending;
-    final value = await read('profiles');
-    if (value == null) return [];
-    return (jsonDecode(value) as List)
-        .map((v) =>
-            AiProviderProfile.fromJson(Map<String, dynamic>.from(v as Map)))
-        .toList();
+    return _decodeProfiles(await read('profiles'));
   }
 
   /// Import legacy mobile configuration once without changing the shared vault.
@@ -105,13 +122,7 @@ class AiWorkspace {
           settings.aiModel != defaultAiModel ||
           settings.aiModels.any((model) => model != defaultAiModel);
       if (configured) {
-        final raw = await read('profiles');
-        final entries = raw == null
-            ? <AiProviderProfile>[]
-            : (jsonDecode(raw) as List)
-                .map((v) => AiProviderProfile.fromJson(
-                    Map<String, dynamic>.from(v as Map)))
-                .toList();
+        final entries = _decodeProfiles(await read('profiles'));
         var migrated = entries
             .where((p) =>
                 p.id == 'legacy-mobile' ||
@@ -166,9 +177,14 @@ class AiWorkspace {
   Future<AiConversation> conversation(String hostId) async {
     await _pending;
     final value = await read('history.$hostId');
-    return value == null
-        ? const AiConversation()
-        : AiConversation.fromJson(jsonDecode(value) as Map<String, dynamic>);
+    if (value == null || value.isEmpty) return const AiConversation();
+    try {
+      final decoded = jsonDecode(value);
+      if (decoded is! Map) return const AiConversation();
+      return AiConversation.fromJson(Map<String, dynamic>.from(decoded));
+    } on Object {
+      return const AiConversation();
+    }
   }
 
   Future<void> saveConversation(String hostId, AiConversation? conversation) {

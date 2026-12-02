@@ -38,9 +38,12 @@ class BackgroundImageService {
       final sink = destination.openWrite();
       try {
         await sink.addStream(stream!);
-      } finally {
+      } catch (_) {
         await sink.close();
+        if (await destination.exists()) await destination.delete();
+        rethrow;
       }
+      await sink.close();
     }
     if (previousPath != null && previousPath != destination.path) {
       await _deleteManagedFile(previousPath, directory);
@@ -61,7 +64,7 @@ class BackgroundImageService {
     if (value.isEmpty) return '';
 
     if (value.startsWith(managedPathPrefix)) {
-      final fileName = _fileName(value.substring(managedPathPrefix.length));
+      final fileName = _safeFileName(value.substring(managedPathPrefix.length));
       if (fileName.isEmpty) return storedPath;
       final directory = await _managedDirectory();
       return File(
@@ -105,11 +108,24 @@ class BackgroundImageService {
     );
   }
 
+  static String _safeFileName(String raw) {
+    final name = _fileName(raw);
+    if (name.isEmpty ||
+        name == '.' ||
+        name == '..' ||
+        name.contains('/') ||
+        name.contains('\\') ||
+        name.contains('\x00')) {
+      return '';
+    }
+    return name;
+  }
+
   Future<void> _deleteManagedFile(String path, Directory directory) async {
-    final file = File(path);
-    final directoryPrefix =
-        '${directory.absolute.path}${Platform.pathSeparator}';
-    if (!file.absolute.path.startsWith(directoryPrefix)) return;
+    final normalized = Uri.file(File(path).absolute.path).toFilePath();
+    final managedDir = Uri.file(directory.absolute.path).toFilePath();
+    final file = File(normalized);
+    if (file.parent.path != managedDir) return;
     if (await file.exists()) await file.delete();
   }
 

@@ -307,6 +307,7 @@ class _HostEditorState extends ConsumerState<HostEditor> {
                 children: [
                   Expanded(
                     child: DropdownButtonFormField<String>(
+                      key: ValueKey(identityFileId ?? ''),
                       initialValue: identityFileId,
                       decoration: LInputDecoration(labelText: 'SSH 私钥'),
                       items: [
@@ -531,20 +532,19 @@ class _HostEditorState extends ConsumerState<HostEditor> {
                   );
                 },
               ),
-              if (widget.host != null && widget.onDelete != null) ...[
-                const SizedBox(height: 28),
-                OutlinedButton.icon(
-                  key: const ValueKey('delete-host-from-editor'),
-                  onPressed: _delete,
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: Theme.of(context).colorScheme.error,
-                    side:
-                        BorderSide(color: Theme.of(context).colorScheme.error),
-                  ),
-                  icon: const Icon(Icons.delete_outline),
-                  label: const LText('删除此服务器'),
+            ],
+            if (widget.host != null && widget.onDelete != null) ...[
+              const SizedBox(height: 28),
+              OutlinedButton.icon(
+                key: const ValueKey('delete-host-from-editor'),
+                onPressed: _delete,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Theme.of(context).colorScheme.error,
+                  side: BorderSide(color: Theme.of(context).colorScheme.error),
                 ),
-              ],
+                icon: const Icon(Icons.delete_outline),
+                label: const LText('删除此服务器'),
+              ),
             ],
           ],
         ),
@@ -621,7 +621,7 @@ class _HostEditorState extends ConsumerState<HostEditor> {
       ..['sshTcpConnectTimeoutSeconds'] =
           int.tryParse(connectTimeout.text) ?? 15
       ..['sshAuthReadyTimeoutSeconds'] = int.tryParse(authTimeout.text) ?? 30;
-    _setOrRemove(data, 'password', password.text.trim());
+    _setOrRemove(data, 'password', password.text);
     if (protocol == HostProtocol.rdp) {
       final existingRdp = data['rdpConfig'] is Map
           ? Map<String, dynamic>.from(data['rdpConfig'] as Map)

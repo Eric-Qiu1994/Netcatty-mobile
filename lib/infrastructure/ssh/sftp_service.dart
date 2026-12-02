@@ -347,19 +347,35 @@ class SftpService extends FileTransferService {
   @override
   bool get supportsUnixPermissions => true;
 
-  Future<SftpClient> get _sftp async {
+  Future<SftpClient>? _connecting;
+
+  void close() {
+    _client?.close();
+    _client = null;
+    _connecting = null;
+  }
+
+  Future<SftpClient> get _sftp {
     final ssh = session.sshClient;
-    if (ssh == null) throw StateError('当前会话不支持 SFTP');
-    if (_client != null) return _client!;
-    try {
-      return _client = await ssh.sftp().timeout(
-            _sftpTimeout,
-            onTimeout: () => throw TimeoutException('SFTP 通道初始化超时'),
-          );
-    } on Object {
-      _client = null;
-      rethrow;
-    }
+    if (ssh == null) return Future.error(StateError('当前会话不支持 SFTP'));
+    final existing = _client;
+    if (existing != null) return Future.value(existing);
+    final inflight = _connecting;
+    if (inflight != null) return inflight;
+    final op = ssh
+        .sftp()
+        .timeout(
+          _sftpTimeout,
+          onTimeout: () => throw TimeoutException('SFTP 通道初始化超时'),
+        )
+        .then((client) {
+      _client = client;
+      return client;
+    }).whenComplete(() {
+      _connecting = null;
+    });
+    _connecting = op;
+    return op;
   }
 
   @override
@@ -384,14 +400,14 @@ class SftpService extends FileTransferService {
             _sftpTimeout,
             onTimeout: () => throw TimeoutException('读取目录超时，请检查连接后重试'),
           );
-    } on TimeoutException {
+    } on Object {
+      _client?.close();
       _client = null;
       rethrow;
     }
     return entries
         .where((item) =>
-            item.filename != '.' &&
-            item.filename != '..' &&
+            _isSafeTransferEntryName(item.filename) &&
             !item.filename.endsWith('.netcatty-part'))
         .map((item) {
       final fullPath = joinPath(path, item.filename);
@@ -503,10 +519,6 @@ class SftpService extends FileTransferService {
     );
   }
 
-  /// Retained for callers that copy within this SSH session.
-  Future<int> copyEntry(RemoteEntry entry, String targetDirectory) =>
-      transferEntry(this, entry, this, targetDirectory);
-
   @override
   Future<void> delete(RemoteEntry entry) async => entry.isDirectory
       ? _deleteDirectory(entry.path)
@@ -526,6 +538,12 @@ class LocalFileTransferService extends MountableFileTransferService {
     this.isMounted = false,
     this.usesAppDocuments = false,
   });
+
+  factory LocalFileTransferService.atDirectory(
+    String rootPath, {
+    bool isMounted = true,
+  }) =>
+      LocalFileTransferService._(rootPath, isMounted: isMounted);
 
   static Future<LocalFileTransferService> create() async {
     final documents = await getApplicationDocumentsDirectory();
@@ -596,8 +614,20 @@ class LocalFileTransferService extends MountableFileTransferService {
   }
 
   @override
-  String joinPath(String path, String name) =>
-      '$path${Platform.pathSeparator}$name';
+  String joinPath(String path, String name) {
+    if (!_isSafeTransferEntryName(name)) {
+      throw StateError('非法的文件名：$name');
+    }
+    final candidate = '$path${Platform.pathSeparator}$name';
+    final normalizedRoot = Uri.directory(Directory(rootPath).absolute.path)
+        .toFilePath();
+    final normalizedTarget = Uri.file(File(candidate).absolute.path)
+        .toFilePath();
+    if (!normalizedTarget.startsWith(normalizedRoot)) {
+      throw StateError('目标路径超出授权目录范围');
+    }
+    return candidate;
+  }
 
   @override
   String parentPath(String path) {
@@ -613,6 +643,7 @@ class LocalFileTransferService extends MountableFileTransferService {
     if (!await directory.exists()) throw StateError('手机目录不存在');
     final result = <RemoteEntry>[];
     await for (final entity in directory.list(followLinks: false)) {
+      if (entity is Link) continue;
       if (entity.path.endsWith('.netcatty-part')) continue;
       final stat = await entity.stat();
       result.add(
@@ -650,9 +681,13 @@ class LocalFileTransferService extends MountableFileTransferService {
   }) async {
     final file = File(path);
     await file.parent.create(recursive: true);
-    if (!truncate && await file.exists()) {
-      final length = await file.length();
-      if (length != startOffset) throw StateError('续传文件长度已变化');
+    if (!truncate) {
+      if (!await file.exists()) {
+        if (startOffset > 0) throw StateError('续传文件不存在或已被移除');
+      } else {
+        final length = await file.length();
+        if (length != startOffset) throw StateError('续传文件长度已变化');
+      }
     }
     final sink = file.openWrite(
       mode: truncate ? FileMode.writeOnly : FileMode.writeOnlyAppend,
@@ -731,6 +766,14 @@ bool sameTransferStorage(FileTransferService a, FileTransferService b) {
           jsonEncode(right.data['proxyConfig']);
 }
 
+bool _isSafeTransferEntryName(String name) =>
+    name.isNotEmpty &&
+    name != '.' &&
+    name != '..' &&
+    !name.contains('/') &&
+    !name.contains('\\') &&
+    !name.contains('\x00');
+
 Future<int> transferEntry(
   FileTransferService source,
   RemoteEntry entry,
@@ -741,6 +784,9 @@ Future<int> transferEntry(
   bool resume = true,
 }) async {
   cancellationToken?.throwIfCancelled();
+  if (!_isSafeTransferEntryName(entry.name)) {
+    throw StateError('非法的文件名：${entry.name}');
+  }
   final targetPath = target.joinPath(targetDirectory, entry.name);
   final separator = source.isLocal ? Platform.pathSeparator : '/';
   if (sameTransferStorage(source, target) &&
@@ -753,6 +799,9 @@ Future<int> transferEntry(
 
   Future<void> copy(RemoteEntry current, String directory) async {
     cancellationToken?.throwIfCancelled();
+    if (!_isSafeTransferEntryName(current.name)) {
+      throw StateError('非法的文件名：${current.name}');
+    }
     final currentTargetPath = target.joinPath(directory, current.name);
     if (current.isDirectory) {
       await target.ensureDirectory(currentTargetPath);

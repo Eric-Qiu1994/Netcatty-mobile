@@ -70,9 +70,16 @@ class _SftpScreenState extends ConsumerState<SftpScreen> {
         .where((session) => session.isSsh && session.connected)
         .toList(growable: false);
     final navigationRequest = ref.watch(sftpNavigationRequestProvider);
+    final activeIds = sessions.map((s) => s.id).toSet();
+    _remoteServices.removeWhere((id, service) {
+      if (activeIds.contains(id)) return false;
+      service.close();
+      return true;
+    });
     for (final session in sessions) {
       final existing = _remoteServices[session.id];
       if (existing == null || !identical(existing.session, session)) {
+        existing?.close();
         _remoteServices[session.id] = SftpService(session);
       }
     }

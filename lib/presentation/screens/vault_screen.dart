@@ -33,6 +33,12 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
   bool _hostDialogOpen = false;
 
   @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final state = ref.watch(vaultControllerProvider);
     final connectedHostIds = ref.watch(
@@ -364,8 +370,24 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
             LSelectableText('地址：$address'),
             if (host.username.isNotEmpty)
               LSelectableText('用户名：${host.username}'),
-            if (host.password?.isNotEmpty == true)
-              LSelectableText('密码：${host.password}'),
+            if (host.password?.isNotEmpty == true) ...[
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  const Expanded(child: LText('密码：••••••••')),
+                  TextButton.icon(
+                    onPressed: () {
+                      Clipboard.setData(ClipboardData(text: host.password!));
+                      messenger.showSnackBar(
+                        const SnackBar(content: LText('已复制 RDP 密码')),
+                      );
+                    },
+                    icon: const Icon(Icons.copy, size: 16),
+                    label: const LText('复制密码'),
+                  ),
+                ],
+              ),
+            ],
           ],
         ),
         actions: [
@@ -676,6 +698,18 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
         ) ??
         false;
     if (!accepted) return false;
+    if (!mounted) return true;
+    final controller = ref.read(vaultControllerProvider.notifier);
+    final freshVault = await controller.ready();
+    final freshEntries = (freshVault.extras['knownHosts'] as List? ?? const [])
+        .whereType<Map>()
+        .map((value) => Map<String, dynamic>.from(value))
+        .toList();
+    final freshIndex = freshEntries.indexWhere(
+      (value) =>
+          value['hostname'] == host.hostname &&
+          ((value['port'] as num?)?.toInt() ?? 22) == host.port,
+    );
     final record = {
       'hostname': host.hostname,
       'port': host.port,
@@ -683,15 +717,17 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
       'fingerprint': fingerprint,
       'acceptedAt': DateTime.now().millisecondsSinceEpoch,
     };
-    if (index < 0) {
-      entries.add(record);
+    if (freshIndex < 0) {
+      freshEntries.add(record);
     } else {
-      entries[index] = record;
+      freshEntries[freshIndex] = record;
     }
     unawaited(
-      ref.read(vaultControllerProvider.notifier).replace(
-            vault.copyWith(extras: {...vault.extras, 'knownHosts': entries}),
-          ),
+      controller.replace(
+        freshVault.copyWith(
+          extras: {...freshVault.extras, 'knownHosts': freshEntries},
+        ),
+      ),
     );
     return true;
   }

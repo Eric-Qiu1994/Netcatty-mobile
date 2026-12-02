@@ -217,8 +217,10 @@ class ServerMonitorService {
 
   static Future<String> _execute(SSHClient client, String command) async {
     final process = await client.execute(command);
-    final stdout = utf8.decoder.bind(process.stdout).join();
-    final stderr = utf8.decoder.bind(process.stderr).join();
+    final stdout =
+        const Utf8Decoder(allowMalformed: true).bind(process.stdout).join();
+    final stderr =
+        const Utf8Decoder(allowMalformed: true).bind(process.stderr).join();
     try {
       final values = await Future.wait<String>([
         stdout,
@@ -232,8 +234,9 @@ class ServerMonitorService {
       }
       return output;
     } on TimeoutException {
-      process.close();
       throw TimeoutException('读取服务器性能信息超时');
+    } finally {
+      process.close();
     }
   }
 }

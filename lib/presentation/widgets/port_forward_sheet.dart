@@ -21,6 +21,14 @@ class _PortForwardSheetState extends ConsumerState<PortForwardSheet> {
   var busy = false;
 
   @override
+  void dispose() {
+    localPort.dispose();
+    remoteHost.dispose();
+    remotePort.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final forwards = ref.watch(portForwardControllerProvider);
     return Padding(

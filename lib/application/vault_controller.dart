@@ -69,10 +69,13 @@ class VaultController extends StateNotifier<VaultState> {
     return loaded;
   }
 
-  Future<void> replace(VaultData vault, {bool remote = false}) async {
+  Future<void> _replaceLocked(VaultData vault, {bool remote = false}) async {
     await repository.saveVault(vault, remote: remote);
-    state = VaultState(data: vault);
+    if (mounted) state = VaultState(data: vault);
   }
+
+  Future<void> replace(VaultData vault, {bool remote = false}) =>
+      _serializeMutation(() => _replaceLocked(vault, remote: remote));
 
   Future<void> upsertHost(HostProfile host) => _serializeMutation(() async {
         final vault = await ready();
@@ -89,7 +92,7 @@ class VaultController extends StateNotifier<VaultState> {
         } else {
           hosts[index] = stamped;
         }
-        await replace(
+        await _replaceLocked(
           vault.copyWith(
             hosts: hosts,
             customGroups: _updatedGroups(
@@ -112,7 +115,7 @@ class VaultController extends StateNotifier<VaultState> {
             .where((value) => value.id != id)
             .map((host) => _removeJumpHostReference(host, id))
             .toList(growable: false);
-        await replace(
+        await _replaceLocked(
           vault.copyWith(
             hosts: hosts,
             customGroups: _updatedGroups(
@@ -136,7 +139,7 @@ class VaultController extends StateNotifier<VaultState> {
             'updatedAt': DateTime.now().millisecondsSinceEpoch,
           });
         }).toList(growable: false);
-        await replace(vault.copyWith(keys: keys));
+        await _replaceLocked(vault.copyWith(keys: keys));
       });
 
   HostProfile _removeJumpHostReference(HostProfile host, String deletedId) {
@@ -182,30 +185,31 @@ class VaultController extends StateNotifier<VaultState> {
     return groups.toSet().toList(growable: false);
   }
 
-  Future<void> upsertSnippet(CommandSnippet snippet) async {
-    final vault =
-        state.data ?? repository.loadVaultPreview() ?? VaultData.empty();
-    final snippets = [...vault.snippets];
-    final index = snippets.indexWhere((value) => value.id == snippet.id);
-    if (index < 0) {
-      snippets.add(snippet);
-    } else {
-      snippets[index] = snippet;
-    }
-    await _replaceMetadata(vault.copyWith(snippets: snippets));
-  }
+  Future<void> upsertSnippet(CommandSnippet snippet) =>
+      _serializeMutation(() async {
+        final vault =
+            state.data ?? repository.loadVaultPreview() ?? VaultData.empty();
+        final snippets = [...vault.snippets];
+        final index = snippets.indexWhere((value) => value.id == snippet.id);
+        if (index < 0) {
+          snippets.add(snippet);
+        } else {
+          snippets[index] = snippet;
+        }
+        await _replaceMetadata(vault.copyWith(snippets: snippets));
+      });
 
-  Future<void> deleteSnippet(String id) async {
-    final vault =
-        state.data ?? repository.loadVaultPreview() ?? VaultData.empty();
-    await _replaceMetadata(
-      vault.copyWith(
-        snippets: vault.snippets
-            .where((value) => value.id != id)
-            .toList(growable: false),
-      ),
-    );
-  }
+  Future<void> deleteSnippet(String id) => _serializeMutation(() async {
+        final vault =
+            state.data ?? repository.loadVaultPreview() ?? VaultData.empty();
+        await _replaceMetadata(
+          vault.copyWith(
+            snippets: vault.snippets
+                .where((value) => value.id != id)
+                .toList(growable: false),
+          ),
+        );
+      });
 
   Future<void> _replaceMetadata(VaultData vault) async {
     final previous = state;
