@@ -30,8 +30,8 @@ const supportedCompactnessModes = <String>{'compact', 'normal', 'comfortable'};
 const supportedSnippetsViewModes = <String>{'default', 'compactGrid', 'list'};
 
 double compactnessScale(String mode) => switch (mode) {
-      'compact' => 0.72,
-      'comfortable' => 1.28,
+      'compact' => 0.55,
+      'comfortable' => 1.45,
       _ => 1.0,
     };
 

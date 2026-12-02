@@ -28,9 +28,27 @@ class SnippetsScreen extends ConsumerWidget {
     );
     final scale = compactnessScale(snippetsCompactness);
     final density = switch (snippetsCompactness) {
-      'compact' => VisualDensity.compact,
-      'comfortable' => VisualDensity.comfortable,
+      'compact' => const VisualDensity(horizontal: -2, vertical: -4),
+      'comfortable' => const VisualDensity(horizontal: 1, vertical: 2),
       _ => VisualDensity.standard,
+    };
+    final listTileTheme = switch (snippetsCompactness) {
+      'compact' => const ListTileThemeData(
+          dense: true,
+          minTileHeight: 34,
+          minVerticalPadding: 1,
+          visualDensity: VisualDensity(horizontal: -2, vertical: -4),
+        ),
+      'comfortable' => const ListTileThemeData(
+          dense: false,
+          minVerticalPadding: 12,
+          visualDensity: VisualDensity(horizontal: 1, vertical: 2),
+        ),
+      _ => const ListTileThemeData(
+          dense: false,
+          minVerticalPadding: 6,
+          visualDensity: VisualDensity.standard,
+        ),
     };
     final media = MediaQuery.of(context);
     return MediaQuery(
@@ -38,7 +56,10 @@ class SnippetsScreen extends ConsumerWidget {
         textScaler: TextScaler.linear(snippetsFontSize / 14.0),
       ),
       child: Theme(
-        data: Theme.of(context).copyWith(visualDensity: density),
+        data: Theme.of(context).copyWith(
+          visualDensity: density,
+          listTileTheme: listTileTheme,
+        ),
         child: SafeArea(
           child: Scaffold(
             appBar: AppBar(
@@ -70,7 +91,11 @@ class SnippetsScreen extends ConsumerWidget {
                                   .clamp(84.0, 150.0),
                           mainAxisSpacing: 6 * scale,
                           crossAxisSpacing: 6 * scale,
-                          childAspectRatio: 2.1,
+                          childAspectRatio: switch (snippetsCompactness) {
+                            'compact' => 2.4,
+                            'comfortable' => 1.65,
+                            _ => 2.05,
+                          },
                         ),
                         itemCount: snippets.length,
                         itemBuilder: (_, index) {
@@ -115,13 +140,15 @@ class SnippetsScreen extends ConsumerWidget {
                             itemBuilder: (_, index) {
                               final snippet = snippets[index];
                               return ListTile(
-                                dense: true,
+                                dense: snippetsCompactness == 'compact',
                                 minTileHeight: 0,
-                                minVerticalPadding: 3 * scale,
-                                visualDensity: const VisualDensity(
-                                  horizontal: -2,
-                                  vertical: -4,
-                                ),
+                                minVerticalPadding: switch (
+                                    snippetsCompactness) {
+                                  'compact' => 1.0,
+                                  'comfortable' => 10.0,
+                                  _ => 5.0,
+                                },
+                                visualDensity: density,
                                 contentPadding: EdgeInsets.symmetric(
                                   horizontal: 8 * scale,
                                   vertical: 0,

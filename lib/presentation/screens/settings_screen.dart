@@ -251,9 +251,40 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   static VisualDensity _visualDensityFor(String mode) => switch (mode) {
-        'compact' => VisualDensity.compact,
-        'comfortable' => VisualDensity.comfortable,
+        'compact' => const VisualDensity(horizontal: -2, vertical: -4),
+        'comfortable' => const VisualDensity(horizontal: 1, vertical: 2),
         _ => VisualDensity.standard,
+      };
+
+  static ListTileThemeData _listTileThemeFor(String mode) => switch (mode) {
+        'compact' => const ListTileThemeData(
+            dense: true,
+            minTileHeight: 36,
+            minVerticalPadding: 2,
+            visualDensity: VisualDensity(horizontal: -2, vertical: -4),
+          ),
+        'comfortable' => const ListTileThemeData(
+            dense: false,
+            minVerticalPadding: 12,
+            visualDensity: VisualDensity(horizontal: 1, vertical: 2),
+          ),
+        _ => const ListTileThemeData(
+            dense: false,
+            minVerticalPadding: 6,
+            visualDensity: VisualDensity.standard,
+          ),
+      };
+
+  static InputDecorationTheme? _inputThemeFor(String mode) => switch (mode) {
+        'compact' => const InputDecorationTheme(
+            isDense: true,
+            contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          ),
+        'comfortable' => const InputDecorationTheme(
+            isDense: false,
+            contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 16),
+          ),
+        _ => null,
       };
 
   @override
@@ -301,6 +332,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       child: Theme(
         data: Theme.of(context).copyWith(
           visualDensity: _visualDensityFor(settingsCompactness),
+          listTileTheme: _listTileThemeFor(settingsCompactness),
         ),
         child: SafeArea(
           child: Scaffold(
@@ -317,8 +349,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
               children: [
                 Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                  padding: EdgeInsets.symmetric(
+                    horizontal: 16 * settingsScale,
+                    vertical: 14 * settingsScale,
+                  ),
                   decoration: BoxDecoration(
                     color: colors.surfaceContainerHigh,
                     borderRadius: BorderRadius.circular(20),
@@ -456,17 +490,25 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
   }
 
-  Widget _sectionLabel(String title) => Padding(
-        padding: const EdgeInsets.fromLTRB(6, 20, 6, 8),
-        child: LText(
-          title,
-          style: TextStyle(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-            fontSize: 13,
-            fontWeight: FontWeight.w500,
-          ),
+  Widget _sectionLabel(String title) {
+    final scale = compactnessScale(settingsCompactness);
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        6 * scale,
+        20 * scale,
+        6 * scale,
+        8 * scale,
+      ),
+      child: LText(
+        title,
+        style: TextStyle(
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+          fontSize: 13,
+          fontWeight: FontWeight.w500,
         ),
-      );
+      ),
+    );
+  }
 
   Widget _groupedCard(List<Widget> children) {
     final colors = Theme.of(context).colorScheme;
@@ -1031,6 +1073,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               child: Theme(
                 data: Theme.of(context).copyWith(
                   visualDensity: _visualDensityFor(syncCompactness),
+                  listTileTheme: _listTileThemeFor(syncCompactness),
+                  inputDecorationTheme: _inputThemeFor(syncCompactness),
                 ),
                 child: StatefulBuilder(
                   builder: (context, setPageState) => Scaffold(
