@@ -550,7 +550,10 @@ class _TerminalPaneState extends State<_TerminalPane> {
   Future<void> _copySelection() async {
     final selection = _controller.selectionFor(widget.session.terminal.buffer);
     if (selection == null) return;
-    final text = widget.session.terminal.buffer.getText(selection);
+    final text = extractNormalizedTerminalSelection(
+      widget.session.terminal.buffer,
+      selection,
+    );
     if (text.isEmpty) return;
     await Clipboard.setData(ClipboardData(text: text));
     _controller.clearSelection();

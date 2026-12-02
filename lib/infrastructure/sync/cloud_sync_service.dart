@@ -110,6 +110,19 @@ class CloudSyncService {
               jsonDecode(jsonEncode(local.toJson())) as Map<String, dynamic>),
           overrideShrink: overrideShrink);
 
+  Future<CloudSyncResult> synchronizeForConnection(
+    VaultData local,
+    SyncConnection connection, {
+    bool overrideShrink = false,
+  }) async =>
+      _synchronize(
+        VaultData.fromJson(
+          jsonDecode(jsonEncode(local.toJson())) as Map<String, dynamic>,
+        ),
+        overrideShrink: overrideShrink,
+        explicitConnection: connection,
+      );
+
   Future<CloudSyncResult> synchronizeAll(
     VaultData local, {
     bool overrideShrink = false,

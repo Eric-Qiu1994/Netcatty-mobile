@@ -104,6 +104,8 @@ const englishTranslations = <String, String>{
   'SFTP 通道初始化超时': 'SFTP channel initialization timed out',
   '读取目录超时，请检查连接后重试':
       'Listing directory timed out, please check connection and retry',
+  '同步当前方式': 'Sync this provider',
+  '同步全部已启用方式': 'Sync all enabled providers',
   '缺少可信同步基线，无法安全合并本地数据与云端 v2 保险库。请先导出本地备份，并在桌面端确认数据后重试；本次未写入云端':
       'No trusted sync baseline is available to safely merge local data with this v2 vault. Export a local backup and reconcile on desktop before retrying. Nothing was written to the cloud',
   '确认大量删除': 'Confirm bulk deletion',

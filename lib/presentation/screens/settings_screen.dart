@@ -1321,15 +1321,46 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                     onPressed: _busy
                                         ? null
                                         : () async {
-                                            await _sync();
+                                            await _sync(singleProvider: true);
                                             if (context.mounted) {
                                               setPageState(() {});
                                             }
                                           },
                                     icon: const Icon(Icons.sync_outlined),
-                                    label: const LText('立即同步'),
+                                    label: const LText('同步当前方式'),
                                   ),
                                 ),
+                                if (_providerConnections.values
+                                        .where(
+                                          (c) =>
+                                              c.enabled &&
+                                              VaultRepository
+                                                  .isSyncConnectionConfigured(
+                                                c,
+                                              ),
+                                        )
+                                        .length >
+                                    1) ...[
+                                  const SizedBox(height: 8),
+                                  SizedBox(
+                                    width: double.infinity,
+                                    child: OutlinedButton.icon(
+                                      onPressed: _busy
+                                          ? null
+                                          : () async {
+                                              await _sync(
+                                                singleProvider: false,
+                                              );
+                                              if (context.mounted) {
+                                                setPageState(() {});
+                                              }
+                                            },
+                                      icon:
+                                          const Icon(Icons.cloud_sync_outlined),
+                                      label: const LText('同步全部已启用方式'),
+                                    ),
+                                  ),
+                                ],
                                 if (_busy)
                                   const Padding(
                                     padding: EdgeInsets.only(top: 12),
@@ -2028,13 +2059,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     _message('已退出 $serviceName');
   }
 
-  Future<void> _sync({bool confirmShrink = false}) async {
+  Future<void> _sync({
+    bool confirmShrink = false,
+    bool singleProvider = true,
+  }) async {
     setState(() => _busy = true);
     try {
       await _saveSync();
-      final result = await ref
-          .read(autoSyncControllerProvider.notifier)
-          .synchronizeNow(confirmShrink: confirmShrink);
+      final notifier = ref.read(autoSyncControllerProvider.notifier);
+      final result = singleProvider
+          ? await notifier.synchronizeProvider(
+              _buildConnectionFromForm(provider),
+              confirmShrink: confirmShrink,
+            )
+          : await notifier.synchronizeNow(confirmShrink: confirmShrink);
       _syncVersions = result.versions;
       final updatedConnection =
           await ref.read(vaultRepositoryProvider).loadSyncConnection();
@@ -2058,7 +2096,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ],
         ),
       );
-      if (confirmed == true && mounted) await _sync(confirmShrink: true);
+      if (confirmed == true && mounted) {
+        await _sync(confirmShrink: true, singleProvider: singleProvider);
+      }
     } catch (error) {
       _message('$error');
     } finally {

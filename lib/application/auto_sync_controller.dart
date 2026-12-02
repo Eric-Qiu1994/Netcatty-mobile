@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../domain/models/settings.dart';
 import '../domain/models/vault.dart';
 import '../infrastructure/http_client_provider.dart';
 import '../infrastructure/storage/vault_repository.dart';
@@ -43,6 +44,10 @@ class AutoSyncState {
 
 typedef AutoSyncVaultLoader = Future<VaultData> Function();
 typedef AutoSyncOperation = Future<CloudSyncResult> Function(VaultData vault);
+typedef AutoSyncProviderOperation = Future<CloudSyncResult> Function(
+  VaultData vault,
+  SyncConnection connection,
+);
 typedef AutoSyncVaultApplier = Future<void> Function(VaultData vault);
 
 final autoSyncControllerProvider =
@@ -59,6 +64,13 @@ final autoSyncControllerProvider =
     synchronize: service.synchronizeAll,
     synchronizeConfirmed: (vault) =>
         service.synchronizeAll(vault, overrideShrink: true),
+    synchronizeSingleProvider: service.synchronizeForConnection,
+    synchronizeSingleProviderConfirmed: (vault, connection) =>
+        service.synchronizeForConnection(
+      vault,
+      connection,
+      overrideShrink: true,
+    ),
     applyVault: (vault) => vaultController.replace(vault, remote: true),
   );
 });
@@ -73,6 +85,8 @@ class AutoSyncController extends StateNotifier<AutoSyncState> {
     required AutoSyncVaultLoader loadVault,
     required AutoSyncOperation synchronize,
     AutoSyncOperation? synchronizeConfirmed,
+    AutoSyncProviderOperation? synchronizeSingleProvider,
+    AutoSyncProviderOperation? synchronizeSingleProviderConfirmed,
     required AutoSyncVaultApplier applyVault,
     this.changeDebounce = autoSyncChangeDebounce,
     this.remoteInterval = autoSyncRemoteInterval,
@@ -85,6 +99,9 @@ class AutoSyncController extends StateNotifier<AutoSyncState> {
   })  : _loadVault = loadVault,
         _synchronize = synchronize,
         _synchronizeConfirmed = synchronizeConfirmed,
+        _synchronizeSingleProvider = synchronizeSingleProvider,
+        _synchronizeSingleProviderConfirmed =
+            synchronizeSingleProviderConfirmed,
         _applyVault = applyVault,
         super(const AutoSyncState()) {
     _localChangesSubscription = localChanges.listen(_onLocalChange);
@@ -93,6 +110,8 @@ class AutoSyncController extends StateNotifier<AutoSyncState> {
   final AutoSyncVaultLoader _loadVault;
   final AutoSyncOperation _synchronize;
   final AutoSyncOperation? _synchronizeConfirmed;
+  final AutoSyncProviderOperation? _synchronizeSingleProvider;
+  final AutoSyncProviderOperation? _synchronizeSingleProviderConfirmed;
   final AutoSyncVaultApplier _applyVault;
   final Duration changeDebounce;
   final Duration remoteInterval;
@@ -157,7 +176,20 @@ class AutoSyncController extends StateNotifier<AutoSyncState> {
   Future<CloudSyncResult> synchronizeNow({bool confirmShrink = false}) =>
       _activeSync ??= _runSync(confirmShrink: confirmShrink);
 
-  Future<CloudSyncResult> _runSync({required bool confirmShrink}) async {
+  /// Syncs only [connection] while sharing the same single-writer queue (#4611).
+  Future<CloudSyncResult> synchronizeProvider(
+    SyncConnection connection, {
+    bool confirmShrink = false,
+  }) =>
+      _activeSync ??= _runSync(
+        confirmShrink: confirmShrink,
+        singleConnection: connection,
+      );
+
+  Future<CloudSyncResult> _runSync({
+    required bool confirmShrink,
+    SyncConnection? singleConnection,
+  }) async {
     _running = true;
     _queued = false;
     _retryTimer?.cancel();
@@ -168,9 +200,14 @@ class AutoSyncController extends StateNotifier<AutoSyncState> {
       final local = VaultData.fromJson(
           jsonDecode(jsonEncode((await _loadVault()).toJson()))
               as Map<String, dynamic>);
-      final result = await (confirmShrink
-          ? _synchronizeConfirmed ?? _synchronize
-          : _synchronize)(local);
+      final result = singleConnection != null
+          ? await (confirmShrink
+              ? (_synchronizeSingleProviderConfirmed ??
+                  _synchronizeSingleProvider)!
+              : _synchronizeSingleProvider!)(local, singleConnection)
+          : await (confirmShrink
+              ? _synchronizeConfirmed ?? _synchronize
+              : _synchronize)(local);
       var merged = result.vault;
       var rebaseBase = local;
 

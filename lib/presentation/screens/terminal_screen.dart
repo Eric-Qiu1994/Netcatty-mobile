@@ -17,6 +17,7 @@ import '../widgets/ai_providers_page.dart';
 import '../../infrastructure/ssh/ssh_service.dart';
 import '../../infrastructure/ssh/terminal_picture_in_picture_service.dart';
 import '../../infrastructure/storage/vault_repository.dart';
+import '../../infrastructure/terminal_selection.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/custom_background.dart';
 import '../widgets/ai_chat_sheet.dart';
