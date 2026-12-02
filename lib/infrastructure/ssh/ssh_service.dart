@@ -248,12 +248,29 @@ class SshService {
         }
 
         final client = clients.last;
-        final session = await pending.waitFor(
-          client.shell(
-            pty: const SSHPtyConfig(
-                type: 'xterm-256color', width: 80, height: 24),
-            environment: _environment(host),
+        final shellTimeout = Duration(
+          seconds:
+              ((host.data['sshAuthReadyTimeoutSeconds'] as num?)?.toInt() ??
+                      15) +
+                  5,
+        );
+        await pending.waitFor(
+          client.authenticated.timeout(
+            shellTimeout,
+            onTimeout: () => throw TimeoutException('SSH 身份认证超时，请检查凭据或网络'),
           ),
+        );
+        final session = await pending.waitFor(
+          client
+              .shell(
+                pty: const SSHPtyConfig(
+                    type: 'xterm-256color', width: 80, height: 24),
+                environment: _environment(host),
+              )
+              .timeout(
+                shellTimeout,
+                onTimeout: () => throw TimeoutException('打开远程 Shell 超时'),
+              ),
           onCancelled: (value) => value.close(),
         );
         final output = terminal ?? Terminal(maxLines: 10000);
@@ -308,6 +325,7 @@ class SshService {
     List<SSHKeyPair>? preloadedIdentities,
   }) {
     final identities = preloadedIdentities ?? buildHostIdentities(host, keys);
+    var triedSavedKbiPassword = false;
     return SSHClient(
       socket,
       username: host.username,
@@ -318,6 +336,15 @@ class SshService {
               ? null
               : () => host.password,
       onUserInfoRequest: (request) async {
+        if (request.prompts.isEmpty) return const [];
+        if (!triedSavedKbiPassword &&
+            host.authMethod != HostAuthMethod.key &&
+            (host.password?.isNotEmpty ?? false) &&
+            request.prompts.length == 1 &&
+            !request.prompts.first.echo) {
+          triedSavedKbiPassword = true;
+          return [host.password!];
+        }
         if (keyboardInteractive != null) {
           return keyboardInteractive(
             request.name,
@@ -336,7 +363,7 @@ class SshService {
       ),
       authTimeout: Duration(
         seconds:
-            (host.data['sshAuthReadyTimeoutSeconds'] as num?)?.toInt() ?? 30,
+            (host.data['sshAuthReadyTimeoutSeconds'] as num?)?.toInt() ?? 15,
       ),
       onVerifyHostKey: (type, fingerprint) => verifyHostKey(
         host,

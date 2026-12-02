@@ -106,6 +106,9 @@ const englishTranslations = <String, String>{
       'Listing directory timed out, please check connection and retry',
   '同步当前方式': 'Sync this provider',
   '同步全部已启用方式': 'Sync all enabled providers',
+  'SSH 身份认证超时，请检查凭据或网络':
+      'SSH authentication timed out, please check credentials or network',
+  '打开远程 Shell 超时': 'Opening remote shell timed out',
   '缺少可信同步基线，无法安全合并本地数据与云端 v2 保险库。请先导出本地备份，并在桌面端确认数据后重试；本次未写入云端':
       'No trusted sync baseline is available to safely merge local data with this v2 vault. Export a local backup and reconcile on desktop before retrying. Nothing was written to the cloud',
   '确认大量删除': 'Confirm bulk deletion',

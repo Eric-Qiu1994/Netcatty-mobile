@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -687,9 +688,11 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
     } else {
       entries[index] = record;
     }
-    await ref.read(vaultControllerProvider.notifier).replace(
-          vault.copyWith(extras: {...vault.extras, 'knownHosts': entries}),
-        );
+    unawaited(
+      ref.read(vaultControllerProvider.notifier).replace(
+            vault.copyWith(extras: {...vault.extras, 'knownHosts': entries}),
+          ),
+    );
     return true;
   }
 
@@ -699,6 +702,7 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
     List<({bool echo, String text})> prompts,
   ) async {
     if (!mounted) return null;
+    if (prompts.isEmpty) return const [];
     final controllers = prompts.map((_) => TextEditingController()).toList();
     return showDialog<List<String>>(
       context: context,
