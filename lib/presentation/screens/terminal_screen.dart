@@ -219,6 +219,45 @@ class _TerminalScreenState extends ConsumerState<TerminalScreen> {
                                   },
                                 ),
                         ),
+                        if (state.sessions.length > 1)
+                          PopupMenuButton<int>(
+                            key: const ValueKey('terminal-tabs-overflow'),
+                            tooltip: localized('已打开标签页'),
+                            icon: const Icon(Icons.format_list_bulleted),
+                            onSelected: (index) => ref
+                                .read(sessionControllerProvider.notifier)
+                                .activate(index),
+                            itemBuilder: (_) => [
+                              for (var i = 0; i < state.sessions.length; i++)
+                                PopupMenuItem<int>(
+                                  value: i,
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        Icons.circle,
+                                        size: 8,
+                                        color: state.sessions[i].connected
+                                            ? Colors.greenAccent
+                                            : Colors.orangeAccent,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          state.sessions[i].host.label,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                      if (i == state.activeIndex &&
+                                          selectedPending == null) ...[
+                                        const SizedBox(width: 8),
+                                        const Icon(Icons.check, size: 16),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                            ],
+                          ),
                         if (visibleSession != null && !visibleSession.connected)
                           IconButton(
                             key: const ValueKey('terminal-reconnect'),

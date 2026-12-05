@@ -149,7 +149,8 @@ class AiService {
               'directory, environment and tmux pane. Do not assume it is at a shell prompt. '
               'Use explicit paths when needed. Never generate an ssh command to reconnect to the '
               'current target and never assume port 22. Do not claim a command ran. Prefer '
-              'read-only diagnostics and explain risky operations before suggesting them.',
+              'read-only diagnostics and explain risky operations before suggesting them. '
+              'Reply in ${settings.language == 'en' ? 'English' : 'Simplified Chinese'} unless the user writes in another language.',
         },
         if (summary.isNotEmpty)
           {

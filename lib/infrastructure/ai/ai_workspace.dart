@@ -212,10 +212,37 @@ class AiWorkspace {
   }
 }
 
+/// Strips short ZLE/terminal keyboard-mode escape sequences (upstream #4637)
+/// such as ESC =, ESC >, ESC 7/8, ESC M, and charset designations ESC ( B.
+String stripShortTerminalEscapes(String text) => text.replaceAll(
+      RegExp(r'\x1b(?:\([A-Za-z0-9]|[=>78M])'),
+      '',
+    );
+
+/// Redacts tcpdump/ss dotted-port IPv4 addresses (upstream #4668), keeping the
+/// port intact while leaving hostnames (e.g. 203.0.113.10.example.com) and
+/// version numbers untouched.
+String _redactTcpdumpIpPort(String text) {
+  final pattern = RegExp(
+    r'(?<![A-Za-z0-9._-])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,5})(?![A-Za-z0-9_-])(?=(?:\s|[:,>)\]]|$))',
+  );
+  return text.replaceAllMapped(pattern, (match) {
+    final o1 = int.tryParse(match.group(1)!) ?? -1;
+    final o2 = int.tryParse(match.group(2)!) ?? -1;
+    final o3 = int.tryParse(match.group(3)!) ?? -1;
+    final o4 = int.tryParse(match.group(4)!) ?? -1;
+    final port = int.tryParse(match.group(5)!) ?? -1;
+    if (o1 > 255 || o2 > 255 || o3 > 255 || o4 > 255 || port < 0 || port > 65535) {
+      return match.group(0)!;
+    }
+    return '[IP REDACTED].$port';
+  });
+}
+
 /// Best-effort redaction, not a guarantee. The preview remains user-reviewable.
 String redactAiText(String text,
     {Iterable<String> identities = const [], bool redactSecrets = true}) {
-  var result = text;
+  var result = stripShortTerminalEscapes(text);
   if (redactSecrets) {
     result = result.replaceAll(
         RegExp(
@@ -229,6 +256,7 @@ String redactAiText(String text,
     result = result.replaceAll(
         RegExp(r'\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{16,})\b'),
         '[TOKEN REDACTED]');
+    result = _redactTcpdumpIpPort(result);
   }
   final sorted = identities.where((s) => s.isNotEmpty).toList()
     ..sort((a, b) => b.length.compareTo(a.length));

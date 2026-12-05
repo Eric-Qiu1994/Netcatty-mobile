@@ -103,8 +103,19 @@ class ActiveTerminalSession {
 
   SSHClient? get sshClient => sshClients.isEmpty ? null : sshClients.last;
   bool get isSsh => sshClient != null;
-  Future<void> get done =>
-      sshSession?.done ?? telnetSocket?.done ?? Future.value();
+  Future<void>? _done;
+  Future<void> get done => _done ??= _buildDoneFuture();
+
+  Future<void> _buildDoneFuture() {
+    final futures = <Future<void>>[
+      if (sshSession != null) sshSession!.done,
+      for (final client in sshClients) client.done,
+      if (telnetSocket != null) telnetSocket!.done,
+    ];
+    if (futures.isEmpty) return Future.value();
+    if (futures.length == 1) return futures.first;
+    return Future.any(futures);
+  }
 
   Future<void> ping({Duration timeout = const Duration(seconds: 8)}) async {
     if (!connected) throw StateError('SSH session is disconnected');
@@ -304,10 +315,13 @@ class SshService {
           sshClients: clients,
           sshSession: session,
         );
-      } catch (_) {
+      } catch (error) {
+        transport?.destroy();
         for (final client in clients.reversed) {
           client.close();
         }
+        final explained = explainSshConnectionError(error);
+        if (!identical(explained, error)) throw explained;
         rethrow;
       }
     } finally {
@@ -909,6 +923,26 @@ HostProfile resolveHostWithGroupDefaults(
     }
   }
   return HostProfile(merged);
+}
+
+Object explainSshConnectionError(Object error) {
+  final text = error.toString();
+  final lower = text.toLowerCase();
+  final isPqc = lower.contains('mlkem768x25519') ||
+      lower.contains('sntrup761x25519') ||
+      lower.contains('mlkem');
+  final isKexError = isPqc ||
+      lower.contains('key exchange') ||
+      lower.contains('kex');
+  if (!isKexError) return error;
+  if (isPqc) {
+    return StateError(
+      'SSH 密钥交换协商失败：服务器仅启用了后量子密钥交换算法（如 mlkem768x25519-sha256 / sntrup761x25519-sha512@openssh.com），当前移动端 SSH 引擎暂不支持。请在服务器 sshd_config 的 KexAlgorithms 中同时保留 curve25519-sha256 后重试。',
+    );
+  }
+  return StateError(
+    'SSH 密钥交换协商失败（服务器可能仅允许后量子或非标准 KexAlgorithms，可在服务器检查 ssh -Q kex / sshd_config）：$text',
+  );
 }
 
 String _sanitizeRdpField(String value) =>
