@@ -14,9 +14,6 @@ Netcatty 的 Android / iOS 移动端实现：一个面向服务器管理、SSH �
 
 项目延续桌面版 Netcatty 的深色工作台设计、Vault 数据模型和 `netcatty-vault.json` 加密同步格式，并针对触屏、多任务、移动文件系统和系统安全存储重新实现交互。
 
-[![Mobile CI](https://github.com/wxte/Netcatty-mobile/actions/workflows/mobile.yml/badge.svg)](https://github.com/wxte/Netcatty-mobile/actions/workflows/mobile.yml)
-[![Latest Release](https://img.shields.io/github/v/release/wxte/Netcatty-mobile)](https://github.com/wxte/Netcatty-mobile/releases/latest)
-[![License](https://img.shields.io/github/license/wxte/Netcatty-mobile)](LICENSE)
 
 ## 软件特色
 
