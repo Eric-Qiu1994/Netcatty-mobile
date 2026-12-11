@@ -1173,6 +1173,31 @@ const englishReplacements = <(String, String)>[
   ('目标主机名过长', 'Target hostname is too long'),
   ('目标主机名包含非法字符', 'Target hostname contains invalid characters'),
   ('已打开标签页', 'Open tabs'),
+  ('正在测试…', 'Testing…'),
+  ('鉴权失败', 'Authentication failed'),
+  ('请检查 API Key 与访问权限', 'check API key and permissions'),
+  ('请求过于频繁或额度不足 (429)', 'Rate limited or insufficient quota (429)'),
+  ('服务端暂不可用', 'Server temporarily unavailable'),
+  ('连接成功（检测到 ', 'Connected (found '),
+  (' 个模型）', ' models)'),
+  ('连接成功，模型 ', 'Connected, model '),
+  (' 可用', ' is available'),
+  ('连接成功', 'Connected'),
+  ('连接测试失败', 'Connection test failed'),
+  ('模型 ', 'Model '),
+  (' 验证失败', ' verification failed'),
+  (
+    '服务端返回了 HTML 页面而非 JSON API 响应',
+    'Server returned an HTML page instead of a JSON API response'
+  ),
+  (
+    '所选私钥文件过大（超过 2 MB），已拒绝读取',
+    'Selected private key file is too large (over 2 MB)'
+  ),
+  (
+    '所选导入文件过大（超过 20 MB），已拒绝读取',
+    'Selected import file is too large (over 20 MB)'
+  ),
   (
     'SSH 密钥交换协商失败：服务器仅启用了后量子密钥交换算法（如 mlkem768x25519-sha256 / sntrup761x25519-sha512@openssh.com），当前移动端 SSH 引擎暂不支持。请在服务器 sshd_config 的 KexAlgorithms 中同时保留 curve25519-sha256 后重试。',
     'SSH key exchange failed: the server only offers post-quantum KEX (e.g. mlkem768x25519-sha256 / sntrup761x25519-sha512@openssh.com), which is not yet supported by the mobile SSH engine. Keep curve25519-sha256 enabled in server sshd_config KexAlgorithms and retry.'
@@ -1253,6 +1278,7 @@ const englishReplacements = <(String, String)>[
     'Cannot open Compose configuration: the SSH session is disconnected'
   ),
   ('正在测试连接到 ', 'Testing connection to '),
+  ('测试连接', 'Test connection'),
   (
     '命令已发送到非 SSH 终端，无法直接读取返回值',
     'Command sent to non-SSH terminal; output cannot be read directly'

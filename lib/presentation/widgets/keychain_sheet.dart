@@ -106,6 +106,14 @@ class KeychainSheet extends ConsumerWidget {
     if (result == null) return;
     final file = result.files.single;
     if (file.bytes == null && file.path == null) return;
+    if (file.size > 2 * 1024 * 1024) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: LText('所选私钥文件过大（超过 2 MB），已拒绝读取')));
+      }
+      return;
+    }
     final String privateKey;
     try {
       final bytes = file.bytes ?? await File(file.path!).readAsBytes();

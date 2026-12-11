@@ -97,11 +97,37 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   @override
   void initState() {
     super.initState();
+    _applySettingsToForm(ref.read(settingsControllerProvider));
     _packageInfo = PackageInfo.fromPlatform();
     _updateCheckService = UpdateCheckService(
       client: ref.read(httpClientProvider),
     );
     _updateCheck = _checkForUpdates();
+  }
+
+  void _applySettingsToForm(AppSettings settings) {
+    autoSyncEnabled = settings.autoSyncEnabled;
+    themeMode = settings.themeMode;
+    uiThemeId = settings.uiThemeId;
+    terminalFontSize = settings.terminalFontSize;
+    snippetsFontSize = settings.snippetsFontSize;
+    settingsFontSize = settings.settingsFontSize;
+    syncFontSize = settings.syncFontSize;
+    settingsCompactness = settings.settingsCompactness;
+    syncCompactness = settings.syncCompactness;
+    snippetsCompactness = settings.snippetsCompactness;
+    snippetsViewMode = settings.snippetsViewMode;
+    sftpSyntaxHighlight = settings.sftpSyntaxHighlight;
+    terminalSecureKeyboard = settings.terminalSecureKeyboard;
+    terminalTapToShowKeyboard = settings.terminalTapToShowKeyboard;
+    confirmBeforeMultiLinePaste = settings.confirmBeforeMultiLinePaste;
+    customBackgroundEnabled = settings.customBackgroundEnabled;
+    customBackgroundPath = settings.customBackgroundPath;
+    customBackgroundOpacity = settings.customBackgroundOpacity;
+    customBackgroundAlignment = settings.customBackgroundAlignment;
+    customBackgroundScope = settings.customBackgroundScope;
+    _persistedBackgroundPath = settings.customBackgroundPath;
+    language = settings.language;
   }
 
   @override
@@ -155,10 +181,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   Future<void> _load() async {
     final repository = ref.read(vaultRepositoryProvider);
-    final sync = await repository.loadSyncConnection();
-    final allConnections = await repository.loadAllSyncConnections();
-    final settings = await repository.loadSettings();
-    final savedMasterPassword = await repository.readMasterPassword() ?? '';
+    final results = await Future.wait<Object?>([
+      repository.loadSyncConnection(),
+      repository.loadAllSyncConnections(),
+      repository.loadSettings(),
+      repository.readMasterPassword(),
+    ]);
+    final sync = results[0] as SyncConnection?;
+    final allConnections = results[1]! as Map<SyncProviderType, SyncConnection>;
+    final settings = results[2]! as AppSettings;
+    final savedMasterPassword = (results[3] as String?) ?? '';
     if (!mounted) return;
     final initialProvider = sync?.type ?? SyncProviderType.webdav;
     _providerConnections = Map<SyncProviderType, SyncConnection>.from(
@@ -193,9 +225,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     language = settings.language;
     if (mounted) {
       setState(() => provider = initialProvider);
-      if (providerSecret.text.isNotEmpty && masterPassword.text.isNotEmpty) {
-        unawaited(_refreshSyncVersions());
-      }
     }
   }
 
@@ -1078,6 +1107,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   Future<void> _openCloudSyncPage(AutoSyncState initialAutoSyncState) async {
+    if (providerSecret.text.isNotEmpty &&
+        masterPassword.text.isNotEmpty &&
+        _syncVersions == null &&
+        !_checkingSyncVersions) {
+      unawaited(_refreshSyncVersions());
+    }
     try {
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
@@ -2356,6 +2391,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     try {
       final file = result.files.single;
       if (file.bytes == null && file.path == null) return;
+      if (file.size > 20 * 1024 * 1024) {
+        _message('所选导入文件过大（超过 20 MB），已拒绝读取');
+        return;
+      }
       final bytes = file.bytes ?? await File(file.path!).readAsBytes();
       final vault = VaultData.fromJson(
         jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>,

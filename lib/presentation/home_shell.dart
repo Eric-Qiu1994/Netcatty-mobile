@@ -14,9 +14,14 @@ import 'screens/terminal_screen.dart';
 import 'screens/vault_screen.dart';
 import 'widgets/custom_background.dart';
 
-class HomeShell extends ConsumerWidget {
+class HomeShell extends ConsumerStatefulWidget {
   const HomeShell({super.key});
 
+  @override
+  ConsumerState<HomeShell> createState() => _HomeShellState();
+}
+
+class _HomeShellState extends ConsumerState<HomeShell> {
   static const _pages = [
     VaultScreen(),
     TerminalScreen(),
@@ -25,9 +30,12 @@ class HomeShell extends ConsumerWidget {
     SettingsScreen(),
   ];
 
+  final Set<int> _mountedTabs = {0};
+
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final index = ref.watch(homeTabProvider);
+    _mountedTabs.add(index);
     final terminalFullscreen = ref.watch(terminalFullscreenProvider);
     final terminalPictureInPicture =
         ref.watch(terminalPictureInPictureProvider);
@@ -65,7 +73,15 @@ class HomeShell extends ConsumerWidget {
                           ),
                     )
                   : Theme.of(context),
-              child: IndexedStack(index: index, children: _pages),
+              child: IndexedStack(
+                index: index,
+                children: [
+                  for (var i = 0; i < _pages.length; i++)
+                    _mountedTabs.contains(i)
+                        ? _pages[i]
+                        : const SizedBox.shrink(),
+                ],
+              ),
             ),
           ],
         ),

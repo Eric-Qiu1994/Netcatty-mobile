@@ -53,6 +53,18 @@ class AiChatMessage {
       };
 }
 
+class AiProbeResult {
+  const AiProbeResult({
+    required this.ok,
+    required this.message,
+    this.modelVerified = false,
+  });
+
+  final bool ok;
+  final String message;
+  final bool modelVerified;
+}
+
 class AiService {
   AiService({
     http.Client? client,
@@ -105,6 +117,161 @@ class AiService {
     if (models.isEmpty) throw const FormatException('模型接口没有返回可用模型');
     final result = models.toList()..sort((a, b) => a.compareTo(b));
     return List<String>.unmodifiable(result);
+  }
+
+  /// Validates provider reachability and, when [model] is provided, verifies
+  /// that the configured default model is available (upstream #4773).
+  Future<AiProbeResult> testConnection({
+    required String endpoint,
+    required String apiKey,
+    String? model,
+  }) async {
+    final normalizedEndpoint = endpoint.trim().replaceFirst(RegExp(r'/$'), '');
+    if (normalizedEndpoint.isEmpty) {
+      throw const FormatException('请先填写 API 地址');
+    }
+    final modelsUri = Uri.tryParse('$normalizedEndpoint/models');
+    if (modelsUri == null ||
+        (modelsUri.scheme != 'https' && modelsUri.scheme != 'http') ||
+        !modelsUri.hasAuthority) {
+      throw const FormatException('API 地址无效');
+    }
+    final targetModel = model?.trim() ?? '';
+    final headers = <String, String>{
+      if (apiKey.trim().isNotEmpty) 'authorization': 'Bearer ${apiKey.trim()}',
+      'accept': 'application/json',
+    };
+
+    // Step 1: Zero-token /models catalog check.
+    final modelsResp =
+        await _client.get(modelsUri, headers: headers).timeout(requestTimeout);
+    final status = modelsResp.statusCode;
+    if (status == 401 || status == 403) {
+      throw StateError('鉴权失败 ($status)，请检查 API Key 与访问权限');
+    }
+    if (status == 429) {
+      throw StateError('请求过于频繁或额度不足 (429)');
+    }
+    if (status >= 500) {
+      throw StateError('服务端暂不可用 ($status)');
+    }
+
+    if (status >= 200 && status < 300) {
+      final catalog = _extractCatalogModelIds(modelsResp.body);
+      if (targetModel.isEmpty) {
+        return AiProbeResult(
+          ok: true,
+          message: catalog.isEmpty
+              ? '连接成功'
+              : '连接成功（检测到 ${catalog.length} 个模型）',
+        );
+      }
+      if (catalog.contains(targetModel)) {
+        return AiProbeResult(
+          ok: true,
+          message: '连接成功，模型 $targetModel 可用',
+          modelVerified: true,
+        );
+      }
+    } else if (targetModel.isEmpty ||
+        (status != 404 && status != 405 && status != 501)) {
+      throw StateError('连接测试失败 ($status)');
+    }
+
+    // Step 2: Authoritative minimal /chat/completions probe for [targetModel].
+    final chatUri = Uri.parse('$normalizedEndpoint/chat/completions');
+    Future<http.Response> sendProbe(Map<String, dynamic> payload) => _client
+        .post(
+          chatUri,
+          headers: {...headers, 'content-type': 'application/json'},
+          body: jsonEncode(payload),
+        )
+        .timeout(requestTimeout);
+
+    var probeResp = await sendProbe({
+      'model': targetModel,
+      'messages': const [
+        {'role': 'user', 'content': 'ping'},
+      ],
+      'max_tokens': 1,
+      'stream': false,
+    });
+    if ((probeResp.statusCode == 400 || probeResp.statusCode == 422) &&
+        probeResp.body.toLowerCase().contains('max_tokens')) {
+      probeResp = await sendProbe({
+        'model': targetModel,
+        'messages': const [
+          {'role': 'user', 'content': 'ping'},
+        ],
+        'max_completion_tokens': 16,
+        'stream': false,
+      });
+    }
+    if (probeResp.statusCode >= 200 && probeResp.statusCode < 300) {
+      final detail = _extractProbeErrorDetail(probeResp.body);
+      if (detail != null) {
+        throw StateError('模型 $targetModel 验证失败：$detail');
+      }
+      return AiProbeResult(
+        ok: true,
+        message: '连接成功，模型 $targetModel 可用',
+        modelVerified: true,
+      );
+    }
+    final detail = _extractProbeErrorDetail(probeResp.body);
+    final suffix = detail == null ? '' : '：$detail';
+    throw StateError(
+      '模型 $targetModel 验证失败 (${probeResp.statusCode})$suffix',
+    );
+  }
+
+  static Set<String> _extractCatalogModelIds(String body) {
+    try {
+      final decoded = jsonDecode(body);
+      final rawModels =
+          decoded is Map ? decoded['data'] ?? decoded['models'] : decoded;
+      if (rawModels is! List) return const {};
+      final ids = <String>{};
+      for (final item in rawModels) {
+        String raw = '';
+        if (item is Map) {
+          raw = (item['id'] ?? item['name'] ?? '').toString().trim();
+        } else {
+          raw = item.toString().trim();
+        }
+        if (raw.isEmpty) continue;
+        ids.add(raw);
+        if (raw.startsWith('models/') && raw.length > 7) {
+          ids.add(raw.substring(7));
+        }
+      }
+      return ids;
+    } on Object {
+      return const {};
+    }
+  }
+
+  static String? _extractProbeErrorDetail(String body) {
+    final trimmed = body.trim();
+    if (trimmed.isEmpty) return null;
+    if (trimmed.startsWith('<!') || trimmed.startsWith('<html')) {
+      return '服务端返回了 HTML 页面而非 JSON API 响应';
+    }
+    try {
+      final decoded = jsonDecode(trimmed);
+      if (decoded is Map) {
+        final err = decoded['error'];
+        if (err is Map) {
+          final msg = (err['message'] ?? err['code'] ?? '').toString().trim();
+          if (msg.isNotEmpty) return msg;
+        } else if (err is String && err.trim().isNotEmpty) {
+          return err.trim();
+        }
+      }
+    } on Object {
+      // Ignore non-JSON body on error status.
+    }
+    return null;
   }
 
   Future<AiChatMessage> sendMessage({

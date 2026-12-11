@@ -113,8 +113,9 @@ class _ProviderEditorState extends State<_ProviderEditor> {
       _endpoint = TextEditingController(),
       _key = TextEditingController(),
       _models = TextEditingController();
-  bool _json = false, _reasoning = true, _busy = false;
+  bool _json = false, _reasoning = true, _busy = false, _testing = false;
   String? _error;
+  String? _probeSuccess;
   @override
   void initState() {
     super.initState();
@@ -125,10 +126,22 @@ class _ProviderEditorState extends State<_ProviderEditor> {
     _models.text = p?.models.join('\n') ?? '';
     _json = p?.jsonMode ?? false;
     _reasoning = p?.reasoning ?? true;
+    for (final controller in [_endpoint, _key, _models]) {
+      controller.addListener(_clearProbeStatus);
+    }
+  }
+
+  void _clearProbeStatus() {
+    if (_probeSuccess != null) {
+      setState(() => _probeSuccess = null);
+    }
   }
 
   @override
   void dispose() {
+    for (final controller in [_endpoint, _key, _models]) {
+      controller.removeListener(_clearProbeStatus);
+    }
     for (final c in [_name, _endpoint, _key, _models]) {
       c.dispose();
     }
@@ -139,6 +152,7 @@ class _ProviderEditorState extends State<_ProviderEditor> {
     setState(() {
       _busy = true;
       _error = null;
+      _probeSuccess = null;
     });
     final service = AiService();
     try {
@@ -150,6 +164,33 @@ class _ProviderEditorState extends State<_ProviderEditor> {
     } finally {
       service.close();
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _testConnection() async {
+    final models = _models.text
+        .split(RegExp(r'[\n,]'))
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+    setState(() {
+      _testing = true;
+      _error = null;
+      _probeSuccess = null;
+    });
+    final service = AiService();
+    try {
+      final result = await service.testConnection(
+        endpoint: _endpoint.text,
+        apiKey: _key.text,
+        model: models.isEmpty ? null : models.first,
+      );
+      if (mounted) setState(() => _probeSuccess = result.message);
+    } catch (e) {
+      if (mounted) setState(() => _error = '$e');
+    } finally {
+      service.close();
+      if (mounted) setState(() => _testing = false);
     }
   }
 
@@ -206,9 +247,31 @@ class _ProviderEditorState extends State<_ProviderEditor> {
             obscureText: true,
             decoration: LInputDecoration(labelText: 'API Key（无鉴权接口可留空）')),
         const SizedBox(height: 20),
-        OutlinedButton(
-            onPressed: _busy ? null : _fetch,
-            child: LText(_busy ? '正在拉取…' : '自动拉取模型')),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton(
+                onPressed: _busy || _testing ? null : _fetch,
+                child: LText(_busy ? '正在拉取…' : '自动拉取模型'),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: OutlinedButton(
+                key: const ValueKey('provider-test-connection'),
+                onPressed: _busy || _testing ? null : _testConnection,
+                child: LText(_testing ? '正在测试…' : '测试连接'),
+              ),
+            ),
+          ],
+        ),
+        if (_probeSuccess != null) ...[
+          const SizedBox(height: 10),
+          LText(
+            _probeSuccess!,
+            style: TextStyle(color: Theme.of(context).colorScheme.primary),
+          ),
+        ],
         const SizedBox(height: 24),
         TextField(
             key: const ValueKey('provider-models'),

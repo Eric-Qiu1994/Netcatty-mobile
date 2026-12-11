@@ -91,7 +91,11 @@ void main() {
         .timeout(const Duration(milliseconds: 500));
 
     expect(controller.state.data?.snippets.single.id, 'snippet-fast');
-    expect(secureStorageCalls, 3, reason: 'only the active hydration may read');
+    expect(
+      secureStorageCalls,
+      1,
+      reason: 'only the single bulk readAll hydration may read',
+    );
     unblockReads.complete(null);
     await loading;
     expect(controller.state.data?.snippets.single.id, 'snippet-fast');

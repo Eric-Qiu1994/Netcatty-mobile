@@ -47,16 +47,46 @@ class VaultRepository {
   final BackgroundImageService _backgroundImageService;
   final _changes = StreamController<VaultChange>.broadcast();
   late final aiWorkspace = AiWorkspace(
-    read: (key) =>
-        _secureStorage.read(key: 'netcatty.mobile.ai.workspace.$key'),
-    write: (key, value) => value == null
-        ? _secureStorage.delete(key: 'netcatty.mobile.ai.workspace.$key')
-        : _secureStorage.write(
-            key: 'netcatty.mobile.ai.workspace.$key', value: value),
+    read: (key) => _readSecret('netcatty.mobile.ai.workspace.$key'),
+    write: (key, value) =>
+        _writeSecret('netcatty.mobile.ai.workspace.$key', value),
   );
   VaultData? _cachedVault;
   Future<VaultData>? _vaultLoad;
   bool _vaultSecretsLoaded = false;
+  Map<String, String>? _secretsCache;
+  Future<Map<String, String>?>? _secretsLoad;
+
+  Future<Map<String, String>?> _loadAllSecrets() {
+    final cached = _secretsCache;
+    if (cached != null) return Future.value(cached);
+    final inflight = _secretsLoad;
+    if (inflight != null) return inflight;
+    final op = _secureStorage.readAll().then<Map<String, String>?>((all) {
+      final map = Map<String, String>.from(all);
+      _secretsCache = map;
+      return map;
+    }).catchError((Object _) => null).whenComplete(() {
+      _secretsLoad = null;
+    });
+    _secretsLoad = op;
+    return op;
+  }
+
+  Future<String?> _readSecret(String key) async {
+    final cached = _secretsCache;
+    if (cached != null) return cached[key];
+    final all = await _loadAllSecrets();
+    if (all != null) return all[key];
+    return _secureStorage.read(key: key);
+  }
+
+  Future<void> _deleteSecret(String key) async {
+    final cached = _secretsCache;
+    if (cached != null && !cached.containsKey(key)) return;
+    cached?.remove(key);
+    await _secureStorage.delete(key: key);
+  }
 
   static Future<VaultRepository> open({
     BackgroundImageService? backgroundImageService,
@@ -116,12 +146,26 @@ class VaultRepository {
 
   Future<VaultData> _loadVaultWithSecrets() async {
     final vault = _cachedVault ?? _readStoredVault();
-    await Future.wait([
-      ...vault.hosts.map(_loadHostSecrets),
-      ...vault.keys.map(_loadKeySecrets),
-      ...vault.proxyProfiles.map(_loadProxySecrets),
-      _loadExtraSecrets(vault),
-    ]);
+    final secrets = await _loadAllSecrets();
+    if (secrets != null) {
+      for (final host in vault.hosts) {
+        _hydrateHostSecretsFromMap(host, secrets);
+      }
+      for (final key in vault.keys) {
+        _hydrateKeySecretsFromMap(key, secrets);
+      }
+      for (final profile in vault.proxyProfiles) {
+        _hydrateProxySecretsFromMap(profile, secrets);
+      }
+      _hydrateExtraSecretsFromMap(vault, secrets);
+    } else {
+      await Future.wait([
+        ...vault.hosts.map(_loadHostSecrets),
+        ...vault.keys.map(_loadKeySecrets),
+        ...vault.proxyProfiles.map(_loadProxySecrets),
+        _loadExtraSecrets(vault),
+      ]);
+    }
     // A metadata-only edit (for example a snippet mutation) may complete while
     // platform keychain reads are still in flight. Keep that newer snapshot;
     // its host/key objects already received the hydrated secrets above.
@@ -130,6 +174,114 @@ class VaultRepository {
     _cachedVault = result;
     _vaultSecretsLoaded = true;
     return result;
+  }
+
+  void _hydrateHostSecretsFromMap(
+    HostProfile host,
+    Map<String, String> secrets,
+  ) {
+    final password = secrets['host.${host.id}.password'];
+    final telnet = secrets['host.${host.id}.telnetPassword'];
+    final proxyPassword = secrets['host.${host.id}.proxyPassword'];
+    if (password != null) host.data['password'] = password;
+    if (telnet != null) host.data['telnetPassword'] = telnet;
+    if (proxyPassword != null && host.data['proxyConfig'] is Map) {
+      host.data['proxyConfig'] = {
+        ...Map<String, dynamic>.from(host.data['proxyConfig'] as Map),
+        'password': proxyPassword,
+      };
+    }
+  }
+
+  void _hydrateKeySecretsFromMap(
+    SshKeyProfile key,
+    Map<String, String> secrets,
+  ) {
+    final privateKey = secrets['key.${key.id}.private'];
+    final passphrase = secrets['key.${key.id}.passphrase'];
+    if (privateKey != null) key.data['privateKey'] = privateKey;
+    if (passphrase != null) key.data['passphrase'] = passphrase;
+  }
+
+  void _hydrateProxySecretsFromMap(
+    ProxyProfile profile,
+    Map<String, String> secrets,
+  ) {
+    final password = secrets['proxy.${profile.id}.password'];
+    if (password != null && profile.data['config'] is Map) {
+      profile.data['config'] = {
+        ...Map<String, dynamic>.from(profile.data['config'] as Map),
+        'password': password,
+      };
+    }
+  }
+
+  void _hydrateExtraSecretsFromMap(
+    VaultData vault,
+    Map<String, String> secrets,
+  ) {
+    final rawGroupConfigs = vault.extras['groupConfigs'];
+    if (rawGroupConfigs is List) {
+      final hydrated = <dynamic>[];
+      for (final item in rawGroupConfigs) {
+        if (item is! Map) {
+          hydrated.add(item);
+          continue;
+        }
+        final copy = Map<String, dynamic>.from(item);
+        final keyId = _extraItemKey(copy);
+        if (keyId != null) {
+          final pw = secrets['groupConfig.$keyId.password'];
+          final rdpPw = secrets['groupConfig.$keyId.rdpPassword'];
+          final vncPw = secrets['groupConfig.$keyId.vncPassword'];
+          final proxyPw = secrets['groupConfig.$keyId.proxyPassword'];
+          if (pw != null) copy['password'] = pw;
+          if (rdpPw != null && copy['rdpConfig'] is Map) {
+            copy['rdpConfig'] = {
+              ...Map<String, dynamic>.from(copy['rdpConfig'] as Map),
+              'password': rdpPw,
+            };
+          }
+          if (vncPw != null && copy['vncConfig'] is Map) {
+            copy['vncConfig'] = {
+              ...Map<String, dynamic>.from(copy['vncConfig'] as Map),
+              'password': vncPw,
+            };
+          }
+          if (proxyPw != null && copy['proxyConfig'] is Map) {
+            copy['proxyConfig'] = {
+              ...Map<String, dynamic>.from(copy['proxyConfig'] as Map),
+              'password': proxyPw,
+            };
+          }
+        }
+        hydrated.add(copy);
+      }
+      vault.extras['groupConfigs'] = hydrated;
+    }
+
+    final rawIdentities = vault.extras['identities'];
+    if (rawIdentities is List) {
+      final hydrated = <dynamic>[];
+      for (final item in rawIdentities) {
+        if (item is! Map) {
+          hydrated.add(item);
+          continue;
+        }
+        final copy = Map<String, dynamic>.from(item);
+        final keyId = _extraItemKey(copy);
+        if (keyId != null) {
+          final pw = secrets['identity.$keyId.password'];
+          final pp = secrets['identity.$keyId.passphrase'];
+          final pk = secrets['identity.$keyId.privateKey'];
+          if (pw != null) copy['password'] = pw;
+          if (pp != null) copy['passphrase'] = pp;
+          if (pk != null) copy['privateKey'] = pk;
+        }
+        hydrated.add(copy);
+      }
+      vault.extras['identities'] = hydrated;
+    }
   }
 
   Future<void> _loadHostSecrets(HostProfile host) async {
@@ -398,20 +550,20 @@ class VaultRepository {
       for (final host in previous.hosts.where(
         (value) => !hostIds.contains(value.id),
       )) {
-        await _secureStorage.delete(key: 'host.${host.id}.password');
-        await _secureStorage.delete(key: 'host.${host.id}.telnetPassword');
-        await _secureStorage.delete(key: 'host.${host.id}.proxyPassword');
+        await _deleteSecret('host.${host.id}.password');
+        await _deleteSecret('host.${host.id}.telnetPassword');
+        await _deleteSecret('host.${host.id}.proxyPassword');
       }
       for (final proxy in previous.proxyProfiles.where(
         (value) => !proxyIds.contains(value.id),
       )) {
-        await _secureStorage.delete(key: 'proxy.${proxy.id}.password');
+        await _deleteSecret('proxy.${proxy.id}.password');
       }
       for (final key in previous.keys.where(
         (value) => !keyIds.contains(value.id),
       )) {
-        await _secureStorage.delete(key: 'key.${key.id}.private');
-        await _secureStorage.delete(key: 'key.${key.id}.passphrase');
+        await _deleteSecret('key.${key.id}.private');
+        await _deleteSecret('key.${key.id}.passphrase');
       }
       await _deleteRemovedExtraSecrets(previous, vault);
     }
@@ -488,12 +640,25 @@ class VaultRepository {
     return sanitized;
   }
 
+  AppSettings loadSettingsPreview() {
+    final raw = _preferences.getString(_settingsKey);
+    if (raw == null) return const AppSettings();
+    try {
+      return AppSettings.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+    } on Object {
+      return const AppSettings();
+    }
+  }
+
   Future<AppSettings> loadSettings() async {
     final raw = _preferences.getString(_settingsKey);
     if (raw == null) return const AppSettings();
     final settings = AppSettings.fromJson(
       jsonDecode(raw) as Map<String, dynamic>,
     );
+    if (settings.customBackgroundPath.trim().isEmpty) {
+      return settings;
+    }
     String resolvedPath;
     try {
       resolvedPath = await _backgroundImageService.resolveStoredPath(
@@ -541,13 +706,11 @@ class VaultRepository {
     final connection = SyncConnection.fromJson(
       jsonDecode(raw) as Map<String, dynamic>,
     );
-    final secret = await _secureStorage.read(key: 'sync.provider.secret');
-    final sessionToken =
-        await _secureStorage.read(key: 'sync.provider.sessionToken');
-    final refreshToken =
-        await _secureStorage.read(key: 'sync.provider.refreshToken');
+    final secret = await _readSecret('sync.provider.secret');
+    final sessionToken = await _readSecret('sync.provider.sessionToken');
+    final refreshToken = await _readSecret('sync.provider.refreshToken');
     final oauthClientSecret =
-        await _secureStorage.read(key: 'sync.provider.oauthClientSecret');
+        await _readSecret('sync.provider.oauthClientSecret');
     return connection.copyWith(
       secret: secret,
       sessionToken: sessionToken,
@@ -609,13 +772,10 @@ class VaultRepository {
           );
           final prefix = 'sync.provider.${conn.type.name}';
           result[conn.type] = conn.copyWith(
-            secret: await _secureStorage.read(key: '$prefix.secret'),
-            sessionToken:
-                await _secureStorage.read(key: '$prefix.sessionToken'),
-            refreshToken:
-                await _secureStorage.read(key: '$prefix.refreshToken'),
-            oauthClientSecret:
-                await _secureStorage.read(key: '$prefix.oauthClientSecret'),
+            secret: await _readSecret('$prefix.secret'),
+            sessionToken: await _readSecret('$prefix.sessionToken'),
+            refreshToken: await _readSecret('$prefix.refreshToken'),
+            oauthClientSecret: await _readSecret('$prefix.oauthClientSecret'),
           );
         }
       } on Object {
@@ -750,11 +910,10 @@ class VaultRepository {
     );
   }
 
-  Future<String?> readMasterPassword() =>
-      _secureStorage.read(key: _masterPasswordKey);
+  Future<String?> readMasterPassword() => _readSecret(_masterPasswordKey);
   Future<void> saveMasterPassword(String? value) =>
       _writeSecret(_masterPasswordKey, value);
-  Future<String?> readAiApiKey() => _secureStorage.read(key: _aiApiKey);
+  Future<String?> readAiApiKey() => _readSecret(_aiApiKey);
   Future<void> saveAiApiKey(String? value) => _writeSecret(_aiApiKey, value);
 
   Future<String> readOrCreateDeviceId() async {
@@ -766,9 +925,14 @@ class VaultRepository {
   }
 
   Future<void> _writeSecret(String key, String? value) async {
+    final cached = _secretsCache;
     if (value == null || value.isEmpty) {
+      if (cached != null && !cached.containsKey(key)) return;
+      cached?.remove(key);
       await _secureStorage.delete(key: key);
     } else {
+      if (cached != null && cached[key] == value) return;
+      cached?[key] = value;
       await _secureStorage.write(key: key, value: value);
     }
   }

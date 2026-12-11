@@ -174,10 +174,17 @@ class AiWorkspace {
 
   Future<void> setPreferredModel(String id, String model) =>
       _save('model.$id', model);
+  static const _maxStoredConversationChars = 512 * 1024;
+
   Future<AiConversation> conversation(String hostId) async {
     await _pending;
     final value = await read('history.$hostId');
     if (value == null || value.isEmpty) return const AiConversation();
+    if (value.length > _maxStoredConversationChars) {
+      // Quarantine/reset oversized legacy chat record (upstream #4774).
+      unawaited(saveConversation(hostId, null));
+      return const AiConversation();
+    }
     try {
       final decoded = jsonDecode(value);
       if (decoded is! Map) return const AiConversation();
